@@ -11,13 +11,15 @@ import type {
   PendingPermissionRequest,
   PermissionDecision,
 } from '../../src/app/types.js';
-import { DEFAULT_MODELS } from '../../src/app/types.js';
+import { DEFAULT_MODELS, EFFORT_LEVELS, type AvailableModel, type EffortLevel } from '../../src/app/types.js';
 import { isSensitiveOrIgnoredPath } from '../../src/utils/paths.js';
 import { CheckpointStore, readSnapshot } from './checkpoints.js';
 import { DiffViewer, ORIGINAL_SCHEME, PROPOSED_SCHEME } from './diffView.js';
 import { PolicyStore } from './policyStore.js';
 import type {
+  EffortChoice,
   HostCommand,
+  ModelState,
   HostMessage,
   ImageAttachment,
   ModelOption,
@@ -35,6 +37,7 @@ const LEGACY_STATE_MESSAGES = 'hbAi.messages';
 const LEGACY_STATE_SDK_SESSION = 'hbAi.sdkSessionId';
 const STATE_ACTIVE_SESSION = 'hbAi.activeSessionId';
 const STATE_ONBOARDED = 'hbAi.onboarded';
+const STATE_MODELS = 'hbAi.modelsCache';
 const MODES: PermissionModeId[] = ['default', 'acceptEdits', 'plan'];
 const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const MAX_IMAGES = 5;
@@ -105,7 +108,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
     this.session = this.loadInitialSession();
     ctx.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('hbAi.model')) this.post({ type: 'model_changed', model: this.model(), models: this.models() });
+        if (['hbAi.model', 'hbAi.effort', 'hbAi.fastMode', 'hbAi.showThinking'].some((k) => e.affectsConfiguration(k))) {
+          this.postModelState();
+        }
         if (e.affectsConfiguration('hbAi.permissionMode')) this.post({ type: 'mode_changed', mode: this.mode() });
         if (e.affectsConfiguration('hbAi.permissions') || e.affectsConfiguration('hbAi.autoApprove')) this.postPermissions();
       }),
@@ -180,11 +185,68 @@ class ChatProvider implements vscode.WebviewViewProvider {
     return cfg().get<string>('model', 'sonnet');
   }
 
+  /** SDK ro'yxati (supportedModels) → saqlangan nusxa → zaxira ro'yxat. */
+  private availableModels(): AvailableModel[] {
+    return this.client.sessionController.getCachedModels() ?? this.ctx.globalState.get<AvailableModel[]>(STATE_MODELS) ?? DEFAULT_MODELS;
+  }
+
   private models(): ModelOption[] {
-    const list: ModelOption[] = DEFAULT_MODELS.map((m) => ({ id: m.id, label: m.label, description: m.description }));
+    const list: ModelOption[] = this.availableModels().map((m) => ({
+      id: m.id,
+      label: m.label,
+      description: m.description,
+      resolvedModel: m.resolvedModel,
+      efforts: m.efforts,
+      fastMode: m.fastMode,
+    }));
     const cur = this.model();
-    if (!list.some((m) => m.id === cur)) list.push({ id: cur, label: cur, description: 'Maxsus model ID' });
+    if (!list.some((m) => m.id === cur || m.resolvedModel === cur)) {
+      list.push({ id: cur, label: cur, description: 'Maxsus model ID', efforts: [...EFFORT_LEVELS] });
+    }
     return list;
+  }
+
+  private currentModelInfo(): ModelOption | undefined {
+    const cur = this.model();
+    return this.models().find((m) => m.id === cur) ?? this.models().find((m) => m.resolvedModel === cur);
+  }
+
+  private effortChoice(): EffortChoice {
+    const v = cfg().get<string>('effort', 'auto');
+    return v === 'auto' || (EFFORT_LEVELS as string[]).includes(v) ? (v as EffortChoice) : 'auto';
+  }
+
+  /** SDK'ga yuboriladigan effort: model qo'llab-quvvatlamasa — yuborilmaydi (model sukut qiymati). */
+  private effectiveEffort(): EffortLevel | undefined {
+    const e = this.effortChoice();
+    if (e === 'auto') return undefined;
+    const efforts = this.currentModelInfo()?.efforts;
+    if (efforts && !efforts.includes(e)) return undefined;
+    return e;
+  }
+
+  private modelState(): ModelState {
+    return {
+      model: this.model(),
+      models: this.models(),
+      effort: this.effortChoice(),
+      fastMode: cfg().get<boolean>('fastMode', false),
+      showThinking: cfg().get<boolean>('showThinking', true),
+    };
+  }
+
+  private postModelState(): void {
+    this.post({ type: 'model_changed', model: this.model(), models: this.models(), modelState: this.modelState() });
+  }
+
+  /** Turn tugagach SDK'dan olingan model ro'yxatini saqlaydi (keyingi ishga tushishlar uchun). */
+  private syncModelsFromSdk(): void {
+    const fresh = this.client.sessionController.getCachedModels();
+    if (!fresh?.length) return;
+    const old = this.ctx.globalState.get<AvailableModel[]>(STATE_MODELS);
+    if (JSON.stringify(old) === JSON.stringify(fresh)) return;
+    void this.ctx.globalState.update(STATE_MODELS, fresh);
+    this.postModelState();
   }
 
   private mode(): PermissionModeId {
@@ -208,6 +270,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
       title: this.session.title,
       model: this.model(),
       models: this.models(),
+      modelState: this.modelState(),
       mode: this.mode(),
       cwd: workspaceCwd(),
       hasKey: Boolean(await this.getApiKey()),
@@ -638,6 +701,17 @@ class ChatProvider implements vscode.WebviewViewProvider {
       case 'setModel':
         await cfg().update('model', m.model, vscode.ConfigurationTarget.Global);
         break;
+      case 'setEffort':
+        if (m.effort === 'auto' || (EFFORT_LEVELS as string[]).includes(m.effort)) {
+          await cfg().update('effort', m.effort, vscode.ConfigurationTarget.Global);
+        }
+        break;
+      case 'setFastMode':
+        await cfg().update('fastMode', m.value, vscode.ConfigurationTarget.Global);
+        break;
+      case 'setShowThinking':
+        await cfg().update('showThinking', m.value, vscode.ConfigurationTarget.Global);
+        break;
       case 'setMode':
         if ((MODES as string[]).includes(m.mode)) await cfg().update('permissionMode', m.mode, vscode.ConfigurationTarget.Global);
         break;
@@ -792,6 +866,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
         images,
         cwd,
         model: this.model(),
+        effort: this.effectiveEffort(),
+        showThinking: cfg().get<boolean>('showThinking', true),
+        fastMode: cfg().get<boolean>('fastMode', false) && this.currentModelInfo()?.fastMode === true,
         permissionMode: this.mode(),
         resumeSdkSessionId: this.session.sdkSessionId,
         resumeSessionAt: this.session.resumeAt ?? null,
@@ -812,6 +889,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
       });
     } finally {
       this.checkpoints.end();
+      this.syncModelsFromSdk();
       this.busy = false;
       this.persist();
       this.post({ type: 'busy', busy: false });

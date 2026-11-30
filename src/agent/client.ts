@@ -1,5 +1,5 @@
 import { query, type HookCallbackMatcher, type HookEvent, type McpServerConfig, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { NormalizedAgentEvent, PendingPermissionRequest, PermissionDecision } from '../app/types.js';
+import type { EffortLevel, NormalizedAgentEvent, PendingPermissionRequest, PermissionDecision } from '../app/types.js';
 import { mapAgentError } from '../utils/errors.js';
 import { SdkEventNormalizer } from './events.js';
 import { buildAgentOptions, type SafePermissionMode } from './options.js';
@@ -18,6 +18,9 @@ export interface RunTurnParams {
   resumeSessionAt?: string | null;
   /** Prompt bilan birga yuboriladigan rasmlar (base64, data: prefiksisiz). */
   images?: Array<{ mediaType: string; data: string }>;
+  effort?: EffortLevel;
+  showThinking?: boolean;
+  fastMode?: boolean;
   /** Fayl o'zgartiruvchi tool ishga tushishidan OLDIN chaqiriladi (checkpoint uchun). */
   onBeforeFileChange?: (toolName: string, input: Record<string, unknown>, toolUseId: string) => void;
   mcpServers?: Record<string, McpServerConfig>;
@@ -97,6 +100,9 @@ export class BehzodAgentClient {
       resumeSessionId: params.resumeSdkSessionId,
       resumeSessionAt: params.resumeSessionAt,
       hooks,
+      effort: params.effort,
+      showThinking: params.showThinking,
+      fastMode: params.fastMode,
       abortController,
       canUseTool,
       mcpServers: params.mcpServers,

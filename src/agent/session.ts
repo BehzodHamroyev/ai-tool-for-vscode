@@ -28,11 +28,20 @@ export class AgentSessionController {
           id: m.value,
           label: m.displayName,
           description: m.description,
+          resolvedModel: m.resolvedModel,
+          efforts: m.supportsEffort === false ? [] : m.supportedEffortLevels,
+          adaptiveThinking: m.supportsAdaptiveThinking,
+          fastMode: m.supportsFastMode,
         }));
       }
     } catch {
       // Ignore if query has already closed
     }
+  }
+
+  /** SDK'dan olingan ro'yxat (hali so'rov bo'lmagan bo'lsa null). */
+  getCachedModels(): AvailableModel[] | null {
+    return this.cachedModels;
   }
 
   isRunning(): boolean {

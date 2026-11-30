@@ -1,4 +1,4 @@
-import type { ChatMessage, NormalizedAgentEvent, PendingPermissionRequest, PermissionScope } from '../../src/app/types.js';
+import type { ChatMessage, EffortLevel, NormalizedAgentEvent, PendingPermissionRequest, PermissionScope } from '../../src/app/types.js';
 import type { AutoApprove } from '../../src/agent/permissions.js';
 import type { RuleKind, RuleSet } from '../../src/agent/rules.js';
 
@@ -15,6 +15,21 @@ export interface ModelOption {
   id: string;
   label: string;
   description: string;
+  resolvedModel?: string;
+  efforts?: EffortLevel[];
+  fastMode?: boolean;
+}
+
+/** `auto` — model o'z sukut qiymatini ishlatadi. */
+export type EffortChoice = 'auto' | EffortLevel;
+
+/** Model chip'i uchun holat: model, effort, fast mode, fikrlashni ko'rsatish. */
+export interface ModelState {
+  model: string;
+  models: ModelOption[];
+  effort: EffortChoice;
+  fastMode: boolean;
+  showThinking: boolean;
 }
 
 export interface SessionMeta {
@@ -68,6 +83,7 @@ export type HostMessage =
       title: string;
       model: string;
       models: ModelOption[];
+      modelState: ModelState;
       mode: PermissionModeId;
       cwd: string;
       hasKey: boolean;
@@ -85,7 +101,7 @@ export type HostMessage =
   | { type: 'title'; title: string }
   | { type: 'sessions'; sessions: SessionMeta[]; activeId: string | null; open?: boolean }
   | { type: 'session_loaded'; title: string; messages: ChatMessage[] }
-  | { type: 'model_changed'; model: string; models: ModelOption[] }
+  | { type: 'model_changed'; model: string; models: ModelOption[]; modelState: ModelState }
   | { type: 'mode_changed'; mode: PermissionModeId }
   | { type: 'files'; query: string; files: string[] }
   | { type: 'permissions_state'; state: PermissionsState; open?: boolean }
@@ -120,6 +136,9 @@ export type WebviewMessage =
   | { type: 'deleteSession'; id: string }
   | { type: 'renameSession'; id: string; title: string }
   | { type: 'setModel'; model: string }
+  | { type: 'setEffort'; effort: EffortChoice }
+  | { type: 'setFastMode'; value: boolean }
+  | { type: 'setShowThinking'; value: boolean }
   | { type: 'setMode'; mode: PermissionModeId }
   | { type: 'searchFiles'; query: string }
   | { type: 'openLink'; url: string }

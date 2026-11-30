@@ -2,7 +2,9 @@ import type { ChatMessage, DiffPreview } from '../../src/app/types.js';
 import type { AutoApprove } from '../../src/agent/permissions.js';
 import type { RuleKind, RuleSet } from '../../src/agent/rules.js';
 import type {
+  EffortChoice,
   HostCommand,
+  ModelState,
   HostMessage,
   ImageAttachment,
   ModelOption,
@@ -80,6 +82,17 @@ const COMMANDS = [
 // ---------- holat ----------
 let models: ModelOption[] = [];
 let currentModel = '';
+let modelState: ModelState | null = null;
+let thinkingBlock: { el: HTMLDetailsElement; body: HTMLElement; text: string } | null = null;
+
+const EFFORT_INFO: Record<string, string> = {
+  auto: 'Model o‘zi tanlaydi (sukut)',
+  low: 'Tez va tejamkor — oddiy savollar',
+  medium: 'Muvozanatli',
+  high: 'Chuqurroq o‘ylaydi',
+  xhigh: 'Coding va agent ishlari uchun eng yaxshisi',
+  max: 'Eng chuqur — eng qiyin masalalar (sekin, qimmat)',
+};
 let currentMode: PermissionModeId = 'default';
 let busy = false;
 let hasMessages = false;
@@ -153,11 +166,26 @@ function autoGrow(): void {
 function shortModel(m: string): string {
   const found = models.find((x) => x.id === m);
   const label = found?.label ?? m;
-  return label.replace(/^Claude\s+/i, '').replace(/\s*\(Default\)/i, '');
+  return label.replace(/^Claude\s+/i, '').replace(/\s*\((Default|recommended)\)/i, '');
+}
+
+function currentModelOption(): ModelOption | undefined {
+  return models.find((m) => m.id === currentModel) ?? models.find((m) => m.resolvedModel === currentModel);
+}
+
+function effortSupported(e: EffortChoice): boolean {
+  if (e === 'auto') return true;
+  const ef = currentModelOption()?.efforts;
+  return !ef || ef.includes(e);
 }
 
 function renderChips(): void {
-  modelBtn.textContent = `${shortModel(currentModel)} ▾`;
+  const st = modelState;
+  const parts = [shortModel(currentModel)];
+  if (st && st.effort !== 'auto' && effortSupported(st.effort)) parts.push(st.effort);
+  const fast = st?.fastMode && currentModelOption()?.fastMode ? ' ⚡' : '';
+  modelBtn.textContent = `${parts.join(' · ')}${fast} ▾`;
+  modelBtn.title = 'Model, effort (fikrlash chuqurligi), fast mode';
   modeBtn.textContent = `${MODE_LABELS[currentMode].label} ▾`;
 }
 
@@ -212,7 +240,7 @@ function addBubble(
 }
 
 function updateThinking(): void {
-  const want = busy && !streamingEl && !pendingPermEl;
+  const want = busy && !streamingEl && !pendingPermEl && !thinkingBlock;
   if (want && !thinkingEl) {
     thinkingEl = document.createElement('div');
     thinkingEl.className = 'thinking';
@@ -225,6 +253,32 @@ function updateThinking(): void {
     thinkingEl.remove();
     thinkingEl = null;
   }
+}
+
+function endThinking(): void {
+  if (!thinkingBlock) return;
+  thinkingBlock.el.open = false;
+  thinkingBlock.el.classList.remove('live');
+  const summary = thinkingBlock.el.querySelector('summary');
+  if (summary) summary.textContent = '💭 Fikrlash';
+  thinkingBlock = null;
+}
+
+function addThinking(text: string): void {
+  if (!thinkingBlock) {
+    currentGroup = null;
+    const el = document.createElement('details');
+    el.className = 'thinking-block live';
+    el.open = true;
+    el.innerHTML = '<summary>💭 O‘ylamoqda…</summary><div class="tb-body"></div>';
+    appendEl(el);
+    thinkingBlock = { el, body: el.querySelector<HTMLElement>('.tb-body')!, text: '' };
+    updateThinking();
+  }
+  thinkingBlock.text += text;
+  thinkingBlock.body.textContent = thinkingBlock.text;
+  thinkingBlock.body.scrollTop = thinkingBlock.body.scrollHeight;
+  scrollDown();
 }
 
 function endStreaming(): void {
@@ -491,6 +545,7 @@ function setBusy(b: boolean): void {
   stopBtn.hidden = !b;
   inputEl.disabled = b;
   if (!b) {
+    endThinking();
     endStreaming();
     pendingPermEl = null;
     for (const g of Array.from(messagesEl.querySelectorAll<HTMLElement>('.tool-group'))) {
@@ -509,6 +564,7 @@ function resetView(): void {
   tools.clear();
   earlyInputs.clear();
   endStreaming();
+  thinkingBlock = null;
   thinkingEl = null;
   currentGroup = null;
   todoEl = null;
@@ -545,6 +601,9 @@ interface MenuItem {
   label: string;
   desc?: string;
   checked?: boolean;
+  /** Bo'lim sarlavhasi (tanlab bo'lmaydi). */
+  header?: boolean;
+  disabled?: boolean;
 }
 let menu: { kind: 'model' | 'mode' | 'slash' | 'mention'; items: MenuItem[]; index: number; onPick: (i: MenuItem) => void } | null = null;
 
@@ -556,11 +615,12 @@ function renderMenu(): void {
   }
   menuEl.hidden = false;
   menuEl.innerHTML = menu.items
-    .map(
-      (it, i) =>
-        `<div class="menu-item${i === menu!.index ? ' active' : ''}" role="option" data-i="${i}"><span class="mi-check">${it.checked ? '✓' : ''}</span><span class="mi-label">${esc(it.label)}</span>${
-          it.desc ? `<span class="mi-desc muted">${esc(it.desc)}</span>` : ''
-        }</div>`,
+    .map((it, i) =>
+      it.header
+        ? `<div class="menu-head">${esc(it.label)}</div>`
+        : `<div class="menu-item${i === menu!.index ? ' active' : ''}${it.disabled ? ' disabled' : ''}" role="option" data-i="${i}"><span class="mi-check">${it.checked ? '✓' : ''}</span><span class="mi-label">${esc(it.label)}</span>${
+            it.desc ? `<span class="mi-desc muted">${esc(it.desc)}</span>` : ''
+          }</div>`,
     )
     .join('');
   menuEl.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
@@ -571,7 +631,7 @@ function showMenu(kind: NonNullable<typeof menu>['kind'], items: MenuItem[], onP
     closeMenu();
     return;
   }
-  const checked = items.findIndex((x) => x.checked);
+  const checked = items.findIndex((x) => x.checked && !x.header);
   menu = { kind, items, index: kind === 'slash' || kind === 'mention' ? 0 : Math.max(checked, 0), onPick };
   renderMenu();
 }
@@ -592,16 +652,41 @@ function pickMenu(i: number): void {
 menuEl.addEventListener('mousedown', (e) => {
   e.preventDefault(); // textarea fokusini saqlaydi
   const t = (e.target as HTMLElement).closest<HTMLElement>('.menu-item');
-  if (t) pickMenu(Number(t.dataset['i']));
+  if (t && !t.classList.contains('disabled')) pickMenu(Number(t.dataset['i']));
 });
 
 function openModelMenu(): void {
   if (menu?.kind === 'model') return closeMenu();
-  showMenu(
-    'model',
-    models.map((m) => ({ id: m.id, label: m.label, desc: m.description, checked: m.id === currentModel })),
-    (it) => vscode.postMessage({ type: 'setModel', model: it.id }),
-  );
+  const cur = currentModelOption();
+  const st = modelState;
+  const items: MenuItem[] = [{ id: 'h:model', label: 'Model', header: true }];
+  for (const m of models) {
+    items.push({ id: `model:${m.id}`, label: shortModel(m.id), desc: m.description, checked: m.id === cur?.id });
+  }
+  const efforts = cur?.efforts;
+  if (!efforts || efforts.length > 0) {
+    items.push({ id: 'h:effort', label: 'Effort — fikrlash chuqurligi', header: true });
+    for (const e of ['auto', ...(efforts ?? ['low', 'medium', 'high', 'xhigh', 'max'])] as EffortChoice[]) {
+      items.push({ id: `effort:${e}`, label: e === 'auto' ? 'auto' : e, desc: EFFORT_INFO[e], checked: (st?.effort ?? 'auto') === e });
+    }
+  }
+  items.push({ id: 'h:opts', label: 'Qo‘shimcha', header: true });
+  items.push({
+    id: 'thinking',
+    label: '💭 Fikrlashni ko‘rsatish',
+    desc: 'Model o‘ylash jarayonining qisqacha xulosasi',
+    checked: st?.showThinking ?? true,
+  });
+  if (cur?.fastMode) {
+    items.push({ id: 'fast', label: '⚡ Fast mode', desc: 'Tezroq javob, narxi ~2 barobar', checked: st?.fastMode ?? false });
+  }
+  showMenu('model', items, (it) => {
+    const [kind, val = ''] = it.id.split(/:(.*)/s);
+    if (kind === 'model') vscode.postMessage({ type: 'setModel', model: val });
+    else if (kind === 'effort') vscode.postMessage({ type: 'setEffort', effort: val as EffortChoice });
+    else if (kind === 'thinking') vscode.postMessage({ type: 'setShowThinking', value: !(st?.showThinking ?? true) });
+    else if (kind === 'fast') vscode.postMessage({ type: 'setFastMode', value: !(st?.fastMode ?? false) });
+  });
 }
 
 function openModeMenu(): void {
@@ -1228,6 +1313,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       resetView();
       models = msg.models;
       currentModel = msg.model;
+      modelState = msg.modelState;
       currentMode = msg.mode;
       renderChips();
       titleEl.textContent = msg.title;
@@ -1311,7 +1397,12 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       const changed = currentModel !== '' && currentModel !== msg.model;
       models = msg.models;
       currentModel = msg.model;
+      modelState = msg.modelState;
       renderChips();
+      if (menu?.kind === 'model') {
+        closeMenu();
+        openModelMenu();
+      }
       if (changed && hasMessages) addSystem(`Model almashtirildi: **${esc(shortModel(msg.model))}**`);
       break;
     }
@@ -1338,7 +1429,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     case 'event': {
       const ev = msg.event;
       switch (ev.type) {
+        case 'thinking_delta':
+          addThinking(ev.text);
+          break;
         case 'assistant_text_delta':
+          endThinking();
           if (!streamingEl) {
             currentGroup = null;
             const b = addBubble('assistant', '');
@@ -1369,6 +1464,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
           scrollDown();
           break;
         case 'tool_started':
+          endThinking();
           endStreaming();
           startTool(ev.toolUseId, ev.toolName, ev.summary, ev.filePath);
           updateThinking();

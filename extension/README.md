@@ -14,7 +14,8 @@ VS Code ichidagi AI coding agent (Claude Agent SDK asosida), Claude Code uslubid
 - **Yangilash** — yangi versiya haqida xabar, bir tugma bilan o‘rnatish (SHA256 tekshiruvi bilan), **istalgan versiyani tanlab o‘rnatish**.
 - **Uninstall va ma’lumotlarni tozalash** — `⋯` menyusidan.
 - **Boshlang‘ich sozlash** — birinchi ochilganda API kalit, ruxsat profili, yangilanish sozlamalari.
-- **Suhbatlar tarixi**, model tanlash (Sonnet / Opus / Haiku), ruxsat rejimi (`Shift+Tab`), to‘liq markdown, tool qatorlari, vazifalar kartasi.
+- **Model, effort va fast mode** — Claude Code kabi: model chipi `Opus · xhigh ⚡`, effort darajalari model bo‘yicha (SDK’dan), 💭 fikrlash bloki.
+- **Suhbatlar tarixi**, model tanlash (Opus / Sonnet / Haiku), ruxsat rejimi (`Shift+Tab`), to‘liq markdown, tool qatorlari, vazifalar kartasi.
 - **Buyruqlar** — `/new` `/history` `/model` `/mode` `/permissions` `/attach` `/update` `/versions` `/settings` `/help`.
 
 ## O‘rnatish (qisqacha)
@@ -41,6 +42,9 @@ VS Code ichidagi AI coding agent (Claude Agent SDK asosida), Claude Code uslubid
 | Kalit | Tavsif |
 |---|---|
 | `hbAi.model` | `sonnet`, `opus`, `haiku` yoki to‘liq model ID |
+| `hbAi.effort` | `auto`, `low`, `medium`, `high`, `xhigh`, `max` — fikrlash chuqurligi |
+| `hbAi.fastMode` | ⚡ Fast mode (qo‘llab-quvvatlaydigan modellarda; ~2× narx) |
+| `hbAi.showThinking` | Fikrlash xulosasini chatda ko‘rsatish |
 | `hbAi.permissionMode` | `default`, `acceptEdits`, `plan` |
 | `hbAi.autoApprove` | `{ edits, commands, web, mcp }` — avtomatik ruxsat toifalari |
 | `hbAi.permissions.allow` / `.ask` / `.deny` | Barcha loyihalar uchun qoidalar |

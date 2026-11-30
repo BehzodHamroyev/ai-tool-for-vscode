@@ -104,6 +104,7 @@ export type PermissionDecision =
 export type NormalizedAgentEvent =
   | { type: 'session_started'; sdkSessionId: string; model: string; cwd: string; tools: string[]; mcpServers: Array<{ name: string; status: string }> }
   | { type: 'assistant_text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
   | { type: 'assistant_message'; text: string; uuid: string }
   | { type: 'tool_started'; toolUseId: string; toolName: string; summary: string; filePath?: string; subagentId?: string }
   | { type: 'tool_input'; toolUseId: string; toolName: string; input: Record<string, unknown> }
@@ -127,14 +128,27 @@ export interface SessionRecord {
   updatedAt: number;
 }
 
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 export interface AvailableModel {
   id: string;
   label: string;
   description: string;
+  /** Alias qaysi aniq model ID'ga ishora qiladi (masalan sonnet → claude-sonnet-5-5). */
+  resolvedModel?: string;
+  /** Model qo'llab-quvvatlaydigan effort darajalari (bo'sh/yo'q — effort sozlanmaydi). */
+  efforts?: EffortLevel[];
+  adaptiveThinking?: boolean;
+  fastMode?: boolean;
 }
 
+/**
+ * Birinchi so'rovdan oldin ko'rsatiladigan zaxira ro'yxat. Birinchi suhbatdan keyin
+ * SDK'ning `supportedModels()` javobi (aniq effort darajalari bilan) ishlatiladi.
+ */
 export const DEFAULT_MODELS: AvailableModel[] = [
-  { id: 'sonnet', label: 'Claude Sonnet (Default)', description: 'Tez va muvozanatli coding modeli' },
-  { id: 'opus', label: 'Claude Opus', description: 'Murakkab arxitektura va chuqur tahlil' },
-  { id: 'haiku', label: 'Claude Haiku', description: 'Eng tez va tejamkor model' },
+  { id: 'opus', label: 'Opus', description: 'Eng kuchli: murakkab arxitektura va chuqur tahlil', efforts: [...EFFORT_LEVELS], adaptiveThinking: true },
+  { id: 'sonnet', label: 'Sonnet', description: 'Tez va kuchli: kundalik coding ishlari', efforts: [...EFFORT_LEVELS], adaptiveThinking: true },
+  { id: 'haiku', label: 'Haiku', description: 'Eng tez va tejamkor', efforts: [...EFFORT_LEVELS], adaptiveThinking: true },
 ];

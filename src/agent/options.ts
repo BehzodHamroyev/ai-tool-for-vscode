@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import type { EffortLevel } from '../app/types.js';
 import path from 'node:path';
 import type { CanUseTool, HookCallbackMatcher, HookEvent, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk';
 
@@ -13,6 +14,12 @@ export interface AgentRunConfig {
   /** Suhbatni shu xabar UUID'igacha qaytarib davom ettirish (rewind). */
   resumeSessionAt?: string | null;
   hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
+  /** Fikrlash chuqurligi; berilmasa model o'z sukut qiymatini ishlatadi. */
+  effort?: EffortLevel;
+  /** Fikrlash xulosasini oqimda ko'rsatish (thinking display: summarized). */
+  showThinking?: boolean;
+  /** Fast mode (faqat qo'llab-quvvatlaydigan modellarda; narxi yuqori). */
+  fastMode?: boolean;
   abortController: AbortController;
   canUseTool: CanUseTool;
   mcpServers?: Record<string, McpServerConfig>;
@@ -105,6 +112,11 @@ export function buildAgentOptions(config: AgentRunConfig): Options {
   if (config.hooks) {
     options.hooks = config.hooks;
   }
+
+  if (config.effort) options.effort = config.effort;
+  // Thinking o'chirilmaydi: yangi modellarda {type:'disabled'} 400 qaytaradi; faqat ko'rinishi boshqariladi.
+  options.thinking = { type: 'adaptive', display: config.showThinking ? 'summarized' : 'omitted' };
+  if (config.fastMode) options.settings = { fastMode: true };
 
   if (config.mcpServers && Object.keys(config.mcpServers).length > 0) {
     options.mcpServers = config.mcpServers;

@@ -67,7 +67,9 @@ export class SdkEventNormalizer {
 
       case 'stream_event': {
         const ev = msg.event;
-        if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+        if (ev.type === 'content_block_delta' && ev.delta.type === 'thinking_delta') {
+          if (ev.delta.thinking) events.push({ type: 'thinking_delta', text: redactSecrets(ev.delta.thinking) });
+        } else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
           events.push({
             type: 'assistant_text_delta',
             text: redactSecrets(ev.delta.text),

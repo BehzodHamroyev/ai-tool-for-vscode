@@ -127,7 +127,7 @@
         "hbAi.model": {
           "type": "string",
           "default": "sonnet",
-          "description": "Model: sonnet, opus, haiku yoki to‘liq model ID (composerdagi tanlagich ham shuni o‘zgartiradi)"
+          "description": "Model: sonnet, opus, haiku yoki to‘liq model ID (composerdagi tanlagich ham shuni o‘zgartiradi; ro‘yxat SDK’dan olinadi)"
         },
         "hbAi.permissionMode": {
           "type": "string",
@@ -234,6 +234,38 @@
           "default": "BehzodHamroyev/ai-tool-for-vscode",
           "scope": "application",
           "description": "Yangilanishlar olinadigan GitHub repo (owner/repo)"
+        },
+        "hbAi.effort": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Model o‘zi tanlaydi (sukut)",
+            "Tez va tejamkor",
+            "Muvozanatli",
+            "Chuqurroq o‘ylaydi",
+            "Coding/agent ishlari uchun eng yaxshisi",
+            "Eng chuqur — eng qiyin masalalar (sekin, qimmat)"
+          ],
+          "markdownDescription": "Effort — model qancha chuqur o‘ylashi. Model qo‘llab-quvvatlamaydigan daraja tanlansa, model o‘z sukut qiymatini ishlatadi."
+        },
+        "hbAi.showThinking": {
+          "type": "boolean",
+          "default": true,
+          "description": "Model fikrlash jarayonining qisqacha xulosasini chatda ko‘rsatish (narxga ta’sir qilmaydi)"
+        },
+        "hbAi.fastMode": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "**Fast mode** — tezroq javob (faqat qo‘llab-quvvatlaydigan modellarda). Narxi taxminan **2 barobar** yuqori."
         }
       }
     },

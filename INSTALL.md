@@ -181,7 +181,8 @@ Barcha loyihalar uchun qoidalarni `settings.json` da ham yozish mumkin:
 | **Belgilangan kodni qo‘shish** | Kodni belgilab `Ctrl+Alt+K` (Mac: `Cmd+Alt+K`) yoki o‘ng tugma → *Belgilangan kodni HB AI’ga qo‘shish* |
 | **HB AI’ni ochish** | `Ctrl+Esc` (Mac: `Cmd+Esc`) |
 | **Suhbatlar tarixi** | 🕘 tugmasi yoki `/history` — qidirish, ochish, qayta nomlash, o‘chirish |
-| **Model va rejim** | Composer’dagi chiplar; rejimni `Shift+Tab` bilan almashtirish |
+| **Model, effort, fast mode** | Composer’dagi model chipi (masalan `Opus · xhigh ⚡`): model; **effort** — fikrlash chuqurligi (`auto` — model o‘zi tanlaydi, `low` tez/tejamkor … `xhigh` coding uchun eng yaxshisi, `max` eng chuqur); **⚡ fast mode** — tezroq, ~2× narx (faqat qo‘llab-quvvatlaydigan modellarda); **💭 fikrlashni ko‘rsatish**. Ro‘yxat birinchi suhbatdan keyin aniq model imkoniyatlari bilan yangilanadi |
+| **Ruxsat rejimi** | Composer’dagi chip; `Shift+Tab` bilan almashtirish |
 | **Buyruqlar** | `/new` `/history` `/model` `/mode` `/permissions` `/attach` `/update` `/versions` `/settings` `/help` |
 
 ## 10. Maxfiylik va xavfsizlik
