@@ -3,6 +3,7 @@
 ## 0.3.0
 - **Ruxsatlar qayta-qayta so‘ralmaydi:** ruxsat kartasida *Ruxsat*, *Shu suhbatda (shu buyruq/fayl)*, *Shu suhbatda butun tool*, *Qoida qilib saqlash* (loyiha yoki global). Oldin Bash/Edit/Write uchun “Doim ruxsat” ishlamas edi — tuzatildi.
 - **Ruxsat qoidalari** (Claude Code uslubida): `Bash(npm test:*)`, `Edit(src/**)`, `WebFetch(domain:…)`, `mcp__*`; deny > ask > allow; murakkab buyruqlarda har bir qism tekshiriladi.
+- **Klaviatura bilan ruxsat:** `Enter` — tanlanganni tasdiqlash (sukut bo‘yicha “Ruxsat”), `↑`/`↓` — tanlash, `1`–`5` — raqam bilan, `Esc` — rad etish.
 - **Ruxsatlar paneli** (🛡, `/permissions`): avtomatik ruxsat toifalari va qoidalarni boshqarish.
 - **Boshlang‘ich sozlash:** birinchi ochilganda API kalit, ruxsat profili (Ehtiyotkor / Muvozanatli / Erkin), yangilanish sozlamalari.
 - **Checkpoint / qaytarish:** har bir xabardagi `↶` — fayllar va/yoki suhbatni shu nuqtaga qaytarish.

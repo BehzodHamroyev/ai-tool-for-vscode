@@ -260,3 +260,6 @@ input[type='text'].rule-input:focus, #rule-text:focus, select:focus { border-col
 button.chip.ctx { max-width: 45%; }
 button.chip.ctx.off { text-decoration: line-through; opacity: 0.6; }
 #attach { flex-shrink: 0; }
+.perm-actions button.selected { outline: 2px solid var(--vscode-focusBorder, var(--accent)); outline-offset: 1px; }
+.perm-hint { margin-top: 6px; }
+.perm-hint kbd { border-color: var(--border); margin: 0 1px; }

@@ -360,6 +360,7 @@ function showPermission(req: SerializablePermission): void {
      <div class="actions perm-actions">${btns
        .map((b, i) => `<button data-a="${b.a}" class="${b.cls ?? ''}">${b.label} <kbd>${i + 1}</kbd></button>`)
        .join('')}</div>
+     <div class="muted small perm-hint"><kbd>Enter</kbd> tanlanganni tasdiqlash · <kbd>↑</kbd><kbd>↓</kbd> tanlash · <kbd>Esc</kbd> rad etish</div>
      <div class="perm-save" hidden>
        <input class="rule-input" type="text" value="${esc(req.suggestedRule ?? req.wholeToolRule ?? req.toolName)}" aria-label="Qoida" spellcheck="false">
        <select class="rule-scope" aria-label="Qayerga saqlash">
@@ -371,6 +372,7 @@ function showPermission(req: SerializablePermission): void {
      </div>`;
   appendEl(el);
   pendingPermEl = { el, id: req.id, req };
+  selectPermission(0);
   updateThinking();
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
@@ -428,6 +430,52 @@ function resolvePermission(action: string): void {
 }
 
 /** Klaviatura: 1..N — kartadagi tugmalar tartibida. */
+function permButtons(): HTMLElement[] {
+  return pendingPermEl ? Array.from(pendingPermEl.el.querySelectorAll<HTMLElement>('.perm-actions [data-a]')) : [];
+}
+
+/** Tanlangan tugmani belgilaydi va fokuslaydi (Enter shu tugmani bosadi). */
+function selectPermission(i: number): void {
+  const btns = permButtons();
+  if (btns.length === 0) return;
+  const idx = ((i % btns.length) + btns.length) % btns.length;
+  btns.forEach((b, j) => b.classList.toggle('selected', j === idx));
+  btns[idx]!.focus({ preventScroll: true });
+}
+
+function selectedPermIndex(): number {
+  return Math.max(
+    permButtons().findIndex((b) => b.classList.contains('selected')),
+    0,
+  );
+}
+
+/** Enter / ↑↓ / Esc — ruxsat kartasi uchun. true = hodisa ishlatildi. */
+function permissionKey(e: KeyboardEvent): boolean {
+  if (!pendingPermEl) return false;
+  const btns = permButtons();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+    selectPermission(selectedPermIndex() + 1);
+    return true;
+  }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+    selectPermission(selectedPermIndex() - 1);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    resolvePermission('deny');
+    return true;
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    // Fokus kartadagi boshqa tugmada bo'lsa (masalan "Diffni ko'rish") — o'sha bosiladi.
+    const t = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-a]') : null;
+    const target = t && pendingPermEl.el.contains(t) ? t : btns[selectedPermIndex()];
+    if (target) resolvePermission(target.dataset['a'] ?? 'once');
+    return true;
+  }
+  return false;
+}
+
 function permissionByKey(n: number): boolean {
   if (!pendingPermEl) return false;
   const b = pendingPermEl.el.querySelectorAll<HTMLElement>('.perm-actions [data-a]')[n - 1];
@@ -612,6 +660,7 @@ function runCommand(id: string): void {
           '- `⋯` menyusi — yangilash, versiyalar, ma’lumotlarni tozalash, o‘chirish',
           '- `Shift+Tab` — ruxsat rejimini almashtirish',
           '- `Esc` — to‘xtatish',
+          '- Ruxsat kartasida: `Enter` — tasdiqlash, `↑`/`↓` — tanlash, `1`–`5` — raqam bilan, `Esc` — rad etish',
         ].join('\n'),
       );
       break;
@@ -902,6 +951,10 @@ inputEl.addEventListener('keydown', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const inField = e.target instanceof Element && e.target.closest('textarea, input, select') !== null;
+  if (pendingPermEl && !inField && !menu && permissionKey(e)) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape') {
     if (menu) closeMenu();
     else if (currentPanel() && currentPanel() !== 'onboarding') closePanels();

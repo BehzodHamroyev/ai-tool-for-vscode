@@ -133,7 +133,11 @@ HB AI fayl yozishdan yoki buyruq bajarishdan oldin ruxsat so‘raydi. Ruxsat kar
 | **Qoida qilib saqlash…** | Qoidani tahrirlab, **shu loyiha** yoki **barcha loyihalar** uchun doimiy saqlash |
 | **Rad etish** | Taqiqlash |
 
-Klaviatura: tugmalar yonidagi `1`, `2`, `3`… raqamlarini bosing (raqamlar kartadagi tartib bo‘yicha).
+Klaviatura:
+- **`Enter`** — tanlangan tugmani tasdiqlash (sukut bo‘yicha **Ruxsat** tanlangan bo‘ladi)
+- **`↑` / `↓`** (yoki `←` / `→`) — boshqa variantni tanlash
+- **`1`, `2`, `3`…** — tugmani raqami bilan darhol tanlash
+- **`Esc`** — rad etish
 
 > **Xavfli buyruqlar** (`rm -rf`, `git push --force`, `format`, registry va h.k.) va **loyihadan tashqaridagi** fayllar har doim so‘raladi — hech bir qoida ularni ochmaydi.
 
