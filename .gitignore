@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+data/
+*.log
+.DS_Store
+
+# Build artefaktlari (release'da GitHub Releases orqali tarqatiladi, repoga qo'shilmaydi)
+*.vsix
+extension/media/webview.js
+extension/media/webview.js.map

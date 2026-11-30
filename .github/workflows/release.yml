@@ -1,0 +1,112 @@
+name: Release
+
+# `v*` tegi (masalan v0.2.1) push qilinganda har bir platforma uchun .vsix yig'iladi
+# va GitHub Release'ga biriktiriladi. Foydalanuvchilar eng so'nggi Release'dan o'z platformasini yuklaydi.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: windows-latest,  target: win32-x64 }
+          - { os: macos-latest,    target: darwin-arm64 }   # Apple Silicon (M1/M2/M3/M4)
+          - { os: macos-15-intel,  target: darwin-x64 }     # Intel Mac
+          - { os: ubuntu-latest,   target: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      # Ildiz bog'liqliklari (esbuild bundle qiladi). Native modul (better-sqlite3) kerak emas.
+      - run: npm ci --ignore-scripts
+
+      # extension/ — har bir runner o'z platformasining native claude binary'sini o'rnatadi.
+      - run: npm ci
+        working-directory: extension
+
+      - name: Build + package (${{ matrix.target }})
+        working-directory: extension
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          node esbuild.mjs --production
+          npx vsce package --target ${{ matrix.target }} --out "hb-ai-${{ matrix.target }}-${VERSION}.vsix"
+
+      # Xavfsizlik darvozasi: .vsix ichida API kalit, .env yoki source map bo'lsa — release to'xtaydi.
+      - name: Scan package for secrets
+        working-directory: extension
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import glob, re, sys, zipfile
+          bad = []
+          for f in glob.glob('*.vsix'):
+              z = zipfile.ZipFile(f)
+              for i in z.infolist():
+                  n = i.filename
+                  if re.search(r'(^|/)\.env($|\.)', n) and not n.endswith('.example'):
+                      bad.append((f, n, 'env fayl'))
+                  if n.endswith('.map') and '/node_modules/' not in n:
+                      bad.append((f, n, 'source map'))
+                  if n.endswith(('.js', '.json', '.md', '.css')) and i.file_size < 20_000_000:
+                      if re.search(rb'sk-ant-(api|usr|admin|sid)[0-9A-Za-z_\-]{20,}', z.read(i)):
+                          bad.append((f, n, 'API kalit'))
+          if bad:
+              for b in bad: print('XAVFLI:', *b)
+              sys.exit(1)
+          print('OK: maxfiy ma\'lumot topilmadi')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-${{ matrix.target }}
+          path: extension/*.vsix
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag va package.json versiyasi mosligini tekshirish
+        run: |
+          PKG=$(node -p "require('./extension/package.json').version")
+          if [ "v$PKG" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ($GITHUB_REF_NAME) extension/package.json versiyasiga (v$PKG) teng emas"; exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-vsix
+          pattern: vsix-*
+          merge-multiple: true
+      - name: GitHub Release yaratish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist-vsix/*.vsix \
+            --title "HB AI $GITHUB_REF_NAME" \
+            --notes-file <(awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## "v"$"{f=1;next} /^## /{f=0} f' extension/CHANGELOG.md)

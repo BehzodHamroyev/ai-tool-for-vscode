@@ -1,0 +1,15 @@
+export const theme = {
+  brand: 'cyan',
+  connected: 'green',
+  running: 'yellow',
+  warning: 'yellow',
+  error: 'red',
+  muted: 'gray',
+  user: 'blue',
+  assistant: 'white',
+  system: 'magenta',
+  diffAdd: 'green',
+  diffRemove: 'red',
+  border: 'gray',
+  borderActive: 'cyan',
+} as const;

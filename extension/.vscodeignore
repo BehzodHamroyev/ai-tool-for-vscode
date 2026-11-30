@@ -1,0 +1,11 @@
+src/**
+webview/**
+tsconfig.json
+esbuild.mjs
+**/*.map
+**/*.ts
+!node_modules/**/*.d.ts
+*.vsix
+PLAN.md
+CHANGELOG.md
+PLAN-providers.md

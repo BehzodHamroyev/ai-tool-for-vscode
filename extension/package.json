@@ -1,0 +1,120 @@
+{
+  "name": "hb-ai",
+  "displayName": "HB AI",
+  "description": "HB AI — VS Code ichidagi coding agent (Claude Agent SDK asosida)",
+  "version": "0.2.1",
+  "publisher": "behzod",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "hbAi",
+          "title": "HB AI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "hbAi": [
+        {
+          "type": "webview",
+          "id": "hbAi.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "hbAi.newChat",
+        "title": "HB AI: Yangi suhbat"
+      },
+      {
+        "command": "hbAi.history",
+        "title": "HB AI: Suhbatlar tarixi"
+      },
+      {
+        "command": "hbAi.setApiKey",
+        "title": "HB AI: API kalitni kiritish"
+      },
+      {
+        "command": "hbAi.clearApiKey",
+        "title": "HB AI: API kalitni o‘chirish"
+      },
+      {
+        "command": "hbAi.stop",
+        "title": "HB AI: To‘xtatish"
+      }
+    ],
+    "configuration": {
+      "title": "HB AI",
+      "properties": {
+        "hbAi.model": {
+          "type": "string",
+          "default": "sonnet",
+          "description": "Model: sonnet, opus, haiku yoki to‘liq model ID (composerdagi tanlagich ham shuni o‘zgartiradi)"
+        },
+        "hbAi.permissionMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan"
+          ],
+          "enumDescriptions": [
+            "Har amal uchun so‘raydi",
+            "Fayl tahrirlarini avtomatik qabul qiladi",
+            "Faqat o‘qiydi va reja tuzadi"
+          ],
+          "default": "default",
+          "description": "Agent ruxsat rejimi"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc --noEmit",
+    "package": "node esbuild.mjs --production && vsce package"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.332"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.29",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BehzodHamroyev/ai-tool-for-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BehzodHamroyev/ai-tool-for-vscode/issues"
+  },
+  "homepage": "https://github.com/BehzodHamroyev/ai-tool-for-vscode#readme",
+  "keywords": [
+    "ai",
+    "claude",
+    "coding-agent",
+    "chat",
+    "assistant"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "HB AI loyiha sozlamalari va buyruqlarini ishga tushiradi, shuning uchun faqat ishonchli papkalarda ishlaydi."
+    }
+  }
+}
