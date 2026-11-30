@@ -18,6 +18,8 @@ export interface ChatMessage {
   content: string;
   createdAt: number;
   streaming?: boolean;
+  /** Xabarga qo'shilgan kontekst yorliqlari (ochiq fayl, rasm nomlari) — faqat ko'rsatish uchun. */
+  context?: string[];
 }
 
 export type ToolStatus = 'running' | 'completed' | 'failed' | 'denied';
@@ -73,11 +75,27 @@ export interface PendingPermissionRequest {
   highRiskCommand: boolean;
   highRiskReason?: string;
   inputPreview: string;
+  /** Kartada taklif qilinadigan qoida, masalan `Bash(npm test:*)`. */
+  suggestedRule?: string;
+  /** Butun tool qoidasi (`Bash`, `Edit`...). */
+  wholeToolRule?: string;
+  /** "Doim ruxsat" variantlari ko'rsatiladimi (xavfli/tashqi amallar uchun yo'q). */
+  canAlwaysAllow?: boolean;
+  /** Asl tool kirishi (diff ko'rsatish uchun; UI'ga yuborilmaydi). */
+  rawInput?: Record<string, unknown>;
   resolve: (decision: PermissionDecision) => void;
 }
 
+/**
+ * - once: faqat shu safar
+ * - session-rule: shu suhbat davomida `rule` (yoki taklif qilingan qoida)
+ * - session-tool: shu suhbat davomida butun tool
+ * `alwaysAllowTool` — eski (terminal UI) moslik: session-tool bilan bir xil.
+ */
+export type PermissionScope = 'once' | 'session-rule' | 'session-tool';
+
 export type PermissionDecision =
-  | { behavior: 'allow'; alwaysAllowTool?: boolean }
+  | { behavior: 'allow'; scope?: PermissionScope; rule?: string; alwaysAllowTool?: boolean }
   | { behavior: 'deny'; message: string };
 
 /**

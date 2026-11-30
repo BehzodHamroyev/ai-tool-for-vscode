@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { BehzodAgentClient } from '../../src/agent/client.js';
+import { EDIT_TOOLS, type RuleKind } from '../../src/agent/rules.js';
 import type {
   ChatMessage,
   NormalizedAgentEvent,
@@ -11,14 +12,34 @@ import type {
   PermissionDecision,
 } from '../../src/app/types.js';
 import { DEFAULT_MODELS } from '../../src/app/types.js';
-import type { HostMessage, ModelOption, PermissionModeId, StoredSession, WebviewMessage } from './protocol.js';
+import { isSensitiveOrIgnoredPath } from '../../src/utils/paths.js';
+import { CheckpointStore, readSnapshot } from './checkpoints.js';
+import { DiffViewer, ORIGINAL_SCHEME, PROPOSED_SCHEME } from './diffView.js';
+import { PolicyStore } from './policyStore.js';
+import type {
+  HostCommand,
+  HostMessage,
+  ImageAttachment,
+  ModelOption,
+  PermissionModeId,
+  PermissionProfile,
+  RuleScope,
+  StoredSession,
+  WebviewMessage,
+} from './protocol.js';
 import { SessionStore } from './sessionStore.js';
+import { Updater } from './updater.js';
 
 const SECRET_KEY = 'hbAi.apiKey';
 const LEGACY_STATE_MESSAGES = 'hbAi.messages';
 const LEGACY_STATE_SDK_SESSION = 'hbAi.sdkSessionId';
 const STATE_ACTIVE_SESSION = 'hbAi.activeSessionId';
+const STATE_ONBOARDED = 'hbAi.onboarded';
 const MODES: PermissionModeId[] = ['default', 'acceptEdits', 'plan'];
+const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MAX_IMAGES = 5;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_CONTEXT_CHARS = 20_000;
 
 function workspaceCwd(): string {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
@@ -30,32 +51,73 @@ function makeTitle(text: string): string {
   return one.length > 60 ? `${one.slice(0, 57)}…` : one;
 }
 
+function cfg(): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration('hbAi');
+}
+
+/** Faol editor haqida: yorliq (composer chip uchun) va promptga qo'shiladigan kontekst. */
+function editorContext(): { label: string; prompt: string } | null {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.document.uri.scheme !== 'file') return null;
+  if (!vscode.workspace.getWorkspaceFolder(ed.document.uri)) return null; // faqat loyiha ichidagi fayllar
+  const rel = vscode.workspace.asRelativePath(ed.document.uri, false);
+  const sel = ed.selection;
+  const hasSel = !sel.isEmpty;
+  const a = sel.start.line + 1;
+  const b = sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line : sel.end.line + 1;
+  const label = hasSel ? `${path.basename(rel)}:${a}${b !== a ? `-${b}` : ''}` : path.basename(rel);
+  const sensitive = isSensitiveOrIgnoredPath(ed.document.uri.fsPath);
+  let prompt = `<ide_context>\nFoydalanuvchi VS Code'da ochiq fayl: ${rel}`;
+  if (hasSel) {
+    prompt += ` (belgilangan qatorlar ${a}-${b})`;
+    if (!sensitive) {
+      let text = ed.document.getText(sel);
+      if (text.length > MAX_CONTEXT_CHARS) text = `${text.slice(0, MAX_CONTEXT_CHARS)}\n… (qisqartirildi)`;
+      prompt += `:\n\`\`\`${ed.document.languageId}\n${text}\n\`\`\``;
+    }
+  }
+  prompt += '\n</ide_context>\n\n';
+  return { label, prompt };
+}
+
 class ChatProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private readonly client: BehzodAgentClient;
   private readonly store: SessionStore;
+  private readonly checkpoints: CheckpointStore;
+  readonly policy: PolicyStore;
   private busy = false;
   /** Joriy suhbat; birinchi xabar yuborilganda diskka saqlanadi. */
   private session: StoredSession;
   private readonly pending = new Map<string, (d: PermissionDecision) => void>();
+  private ctxTimer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly ctx: vscode.ExtensionContext) {
-    this.client = new BehzodAgentClient(workspaceCwd());
+  constructor(
+    private readonly ctx: vscode.ExtensionContext,
+    readonly diffs: DiffViewer,
+    readonly updater: Updater,
+  ) {
+    this.policy = new PolicyStore(ctx);
+    this.client = new BehzodAgentClient(workspaceCwd(), undefined, this.policy);
     this.store = new SessionStore(path.join(ctx.globalStorageUri.fsPath, 'sessions'));
+    this.checkpoints = new CheckpointStore(path.join(ctx.globalStorageUri.fsPath, 'checkpoints'));
     this.migrateLegacy();
     this.session = this.loadInitialSession();
     ctx.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('hbAi.model')) {
-          this.post({ type: 'model_changed', model: this.model(), models: this.models() });
-        }
-        if (e.affectsConfiguration('hbAi.permissionMode')) {
-          this.post({ type: 'mode_changed', mode: this.mode() });
-        }
+        if (e.affectsConfiguration('hbAi.model')) this.post({ type: 'model_changed', model: this.model(), models: this.models() });
+        if (e.affectsConfiguration('hbAi.permissionMode')) this.post({ type: 'mode_changed', mode: this.mode() });
+        if (e.affectsConfiguration('hbAi.permissions') || e.affectsConfiguration('hbAi.autoApprove')) this.postPermissions();
+      }),
+      vscode.window.onDidChangeActiveTextEditor(() => this.scheduleEditorContext()),
+      vscode.window.onDidChangeTextEditorSelection(() => this.scheduleEditorContext()),
+      ctx.secrets.onDidChange(async (e) => {
+        if (e.key === SECRET_KEY) this.post({ type: 'key_status', hasKey: Boolean(await this.getApiKey()) });
       }),
     );
   }
 
+  // ---------- sessiya ----------
   private blankSession(): StoredSession {
     const now = Date.now();
     return {
@@ -115,7 +177,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private model(): string {
-    return vscode.workspace.getConfiguration('hbAi').get<string>('model', 'sonnet');
+    return cfg().get<string>('model', 'sonnet');
   }
 
   private models(): ModelOption[] {
@@ -126,8 +188,12 @@ class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private mode(): PermissionModeId {
-    const m = vscode.workspace.getConfiguration('hbAi').get<string>('permissionMode', 'default');
+    const m = cfg().get<string>('permissionMode', 'default');
     return (MODES as string[]).includes(m) ? (m as PermissionModeId) : 'default';
+  }
+
+  private includeContext(): boolean {
+    return cfg().get<boolean>('includeEditorContext', true);
   }
 
   /** Kalit faqat foydalanuvchining o'z SecretStorage'idan olinadi (build'ga hech qachon joylanmaydi). */
@@ -146,7 +212,11 @@ class ChatProvider implements vscode.WebviewViewProvider {
       cwd: workspaceCwd(),
       hasKey: Boolean(await this.getApiKey()),
       busy: this.busy,
+      onboarded: this.ctx.globalState.get<boolean>(STATE_ONBOARDED, false),
+      includeContext: this.includeContext(),
+      version: this.updater.currentVersion,
     });
+    this.sendEditorContext();
   }
 
   private sendSessions(open = false): void {
@@ -177,12 +247,18 @@ class ChatProvider implements vscode.WebviewViewProvider {
     await this.postInit();
   }
 
+  private startFresh(): void {
+    this.session = this.blankSession();
+    this.client.permissions.resetSessionAllowances();
+    void this.ctx.workspaceState.update(STATE_ACTIVE_SESSION, undefined);
+    this.post({ type: 'reset' });
+    this.postPermissions();
+  }
+
   async newChat(): Promise<void> {
     if (this.busy) await this.stop();
     this.persist(); // joriy suhbat o'chmaydi, tarixda qoladi
-    this.session = this.blankSession();
-    void this.ctx.workspaceState.update(STATE_ACTIVE_SESSION, undefined);
-    this.post({ type: 'reset' });
+    this.startFresh();
   }
 
   async openSession(id: string): Promise<void> {
@@ -192,30 +268,334 @@ class ChatProvider implements vscode.WebviewViewProvider {
     if (!found) return;
     this.persist();
     this.session = found;
+    this.client.permissions.resetSessionAllowances();
     void this.ctx.workspaceState.update(STATE_ACTIVE_SESSION, id);
     this.post({ type: 'session_loaded', title: found.title, messages: found.messages });
+    this.postPermissions();
   }
 
   async showHistory(): Promise<void> {
-    await vscode.commands.executeCommand('hbAi.chatView.focus');
+    await this.focus();
     this.sendSessions(true);
   }
 
+  async focus(): Promise<void> {
+    await vscode.commands.executeCommand('hbAi.chatView.focus');
+  }
+
   async stop(): Promise<void> {
-    for (const resolve of this.pending.values()) {
+    for (const [id, resolve] of this.pending) {
       resolve({ behavior: 'deny', message: 'To‘xtatildi.' });
+      void this.diffs.close(id);
     }
     this.pending.clear();
     await this.client.interrupt();
   }
 
+  // ---------- editor konteksti ----------
+  private scheduleEditorContext(): void {
+    clearTimeout(this.ctxTimer);
+    this.ctxTimer = setTimeout(() => this.sendEditorContext(), 150);
+  }
+
+  private sendEditorContext(): void {
+    this.post({ type: 'editor_context', label: editorContext()?.label ?? null });
+  }
+
+  /** Belgilangan kodni `@fayl#L1-5` ko'rinishida composer'ga qo'shadi (Ctrl/Cmd+Alt+K). */
+  async insertSelection(): Promise<void> {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.document.uri.scheme !== 'file') return;
+    const rel = vscode.workspace.asRelativePath(ed.document.uri, false);
+    const s = ed.selection;
+    const ref = s.isEmpty ? `@${rel}` : `@${rel}#L${s.start.line + 1}${s.end.line > s.start.line ? `-${s.end.line + 1}` : ''}`;
+    await this.focus();
+    this.post({ type: 'insert_text', text: `${ref} ` });
+  }
+
+  // ---------- biriktirmalar ----------
+  private readImage(fsPath: string): ImageAttachment | string {
+    const type = IMAGE_TYPES[path.extname(fsPath).toLowerCase()];
+    if (!type) return 'not-image';
+    try {
+      const st = fs.statSync(fsPath);
+      if (st.size > MAX_IMAGE_BYTES) return `${path.basename(fsPath)}: rasm 5 MB dan katta`;
+      return { name: path.basename(fsPath), mediaType: type, data: fs.readFileSync(fsPath).toString('base64') };
+    } catch {
+      return `${path.basename(fsPath)}: o‘qib bo‘lmadi`;
+    }
+  }
+
+  private handleFiles(uris: vscode.Uri[]): void {
+    const images: ImageAttachment[] = [];
+    const mentions: string[] = [];
+    const errors: string[] = [];
+    for (const u of uris) {
+      if (u.scheme !== 'file') continue;
+      const img = this.readImage(u.fsPath);
+      if (typeof img !== 'string') {
+        images.push(img);
+      } else if (img === 'not-image') {
+        if (vscode.workspace.getWorkspaceFolder(u)) mentions.push(`@${vscode.workspace.asRelativePath(u, false)}`);
+        else errors.push(`${path.basename(u.fsPath)}: loyiha papkasidan tashqarida`);
+      } else {
+        errors.push(img);
+      }
+    }
+    if (images.length) this.post({ type: 'attachments', images: images.slice(0, MAX_IMAGES) });
+    if (mentions.length) this.post({ type: 'insert_text', text: `${mentions.join(' ')} ` });
+    if (errors.length) void vscode.window.showWarningMessage(`HB AI: ${errors.join('; ')}`);
+  }
+
+  private async pickAttachments(): Promise<void> {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      openLabel: 'Biriktirish',
+      defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,
+      filters: { 'Rasmlar va fayllar': ['png', 'jpg', 'jpeg', 'gif', 'webp', '*'] },
+    });
+    if (uris?.length) this.handleFiles(uris);
+  }
+
+  // ---------- ruxsatlar ----------
+  postPermissions(open = false, error?: string): void {
+    this.post({
+      type: 'permissions_state',
+      open,
+      state: {
+        autoApprove: this.policy.autoApprove(),
+        session: this.client.permissions.getSessionRules(),
+        project: this.policy.projectRules(),
+        user: this.policy.userRules(),
+        error,
+      },
+    });
+  }
+
+  async showPermissions(): Promise<void> {
+    await this.focus();
+    this.postPermissions(true);
+  }
+
+  private async addRule(scope: RuleScope, kind: RuleKind, rule: string): Promise<void> {
+    const err = scope === 'session' ? this.client.permissions.addSessionRule(kind, rule) : await this.policy.add(scope, kind, rule);
+    this.postPermissions(false, err);
+  }
+
+  private async removeRule(scope: RuleScope, kind: RuleKind, rule: string): Promise<void> {
+    if (scope === 'session') this.client.permissions.removeSessionRule(kind, rule);
+    else await this.policy.remove(scope, kind, rule);
+    this.postPermissions();
+  }
+
+  private resolvePermission(id: string, decision: PermissionDecision): void {
+    const resolve = this.pending.get(id);
+    if (!resolve) return;
+    this.pending.delete(id);
+    resolve(decision);
+    void this.diffs.close(id);
+    this.post({ type: 'permission_resolved', id, behavior: decision.behavior });
+  }
+
+  /** Editor sarlavhasidagi ✓ / ✕ (diff oynasi). */
+  acceptDiff(uri?: vscode.Uri): void {
+    const id = this.diffs.activeId(uri);
+    if (id) this.resolvePermission(id, { behavior: 'allow', scope: 'once' });
+  }
+
+  rejectDiff(uri?: vscode.Uri): void {
+    const id = this.diffs.activeId(uri);
+    if (id) this.resolvePermission(id, { behavior: 'deny', message: 'Foydalanuvchi diff oynasida rad etdi.' });
+  }
+
+  // ---------- checkpoint / rewind ----------
+  private checkpointsEnabled(): boolean {
+    return cfg().get<boolean>('checkpoints.enabled', true);
+  }
+
+  private async rewind(messageId: string): Promise<void> {
+    const idx = this.session.messages.findIndex((m) => m.id === messageId && m.role === 'user');
+    if (idx < 0) return;
+    const turnOrder = this.session.messages.filter((m) => m.role === 'user').map((m) => m.id);
+    const files = this.checkpoints.filesSince(this.session.id, messageId, turnOrder);
+    const rel = (f: string) => vscode.workspace.asRelativePath(f, false);
+
+    type Item = vscode.QuickPickItem & { id: 'both' | 'chat' | 'files' };
+    const items: Item[] = [];
+    if (files.length) {
+      items.push({
+        id: 'both',
+        label: '$(discard) Fayllar va suhbatni qaytarish',
+        detail: `${files.length} ta fayl shu xabardan oldingi holatga qaytadi, suhbat shu yerdan qisqaradi`,
+      });
+    }
+    items.push({ id: 'chat', label: '$(comment-discussion) Faqat suhbatni qaytarish', detail: 'Fayllar o‘zgarmaydi' });
+    if (files.length) {
+      items.push({
+        id: 'files',
+        label: '$(file-code) Faqat fayllarni qaytarish',
+        detail: files.slice(0, 6).map(rel).join(', ') + (files.length > 6 ? ` va yana ${files.length - 6} ta` : ''),
+      });
+    }
+    const pick = await vscode.window.showQuickPick(items, {
+      title: 'HB AI — shu xabardan oldingi holatga qaytarish',
+      placeHolder: files.length ? 'Nimani qaytaramiz?' : 'Bu xabardan keyin HB AI fayl o‘zgartirmagan (Bash o‘zgarishlari kuzatilmaydi)',
+    });
+    if (!pick) return;
+    if (this.busy) await this.stop();
+
+    if (pick.id === 'both' || pick.id === 'files') {
+      const r = this.checkpoints.restore(this.session.id, messageId, turnOrder);
+      const parts = [`${r.restored.length} ta fayl tiklandi`];
+      if (r.deleted.length) parts.push(`${r.deleted.length} ta yangi fayl o‘chirildi`);
+      if (r.skipped.length) parts.push(`${r.skipped.length} ta fayl tiklanmadi (katta/binary)`);
+      void vscode.window.showInformationMessage(`HB AI: ${parts.join(', ')}.`);
+    }
+    if (pick.id === 'both' || pick.id === 'chat') {
+      const original = this.session.messages[idx]!.content;
+      const kept = this.session.messages.slice(0, idx);
+      const lastAssistant = [...kept].reverse().find((m) => m.role === 'assistant');
+      this.session.messages = kept;
+      if (lastAssistant && this.session.sdkSessionId) {
+        this.session.resumeAt = lastAssistant.id;
+      } else {
+        this.session.sdkSessionId = null;
+        this.session.resumeAt = null;
+      }
+      if (kept.length) this.persist();
+      else this.store.delete(this.session.id);
+      this.post({ type: 'session_loaded', title: kept.length ? this.session.title : 'Yangi suhbat', messages: kept });
+      this.post({ type: 'set_input', text: original });
+    }
+  }
+
+  // ---------- onboarding / ma'lumotlar ----------
+  private async finishOnboarding(profile: PermissionProfile, checkUpdates: boolean, includeContext: boolean): Promise<void> {
+    const auto =
+      profile === 'careful'
+        ? { edits: false, commands: false, web: false, mcp: false }
+        : profile === 'balanced'
+          ? { edits: true, commands: false, web: false, mcp: false }
+          : { edits: true, commands: true, web: true, mcp: true };
+    await this.policy.setAutoApprove(auto);
+    const c = cfg();
+    await c.update('permissionMode', 'default', vscode.ConfigurationTarget.Global);
+    await c.update('updates.checkOnStartup', checkUpdates, vscode.ConfigurationTarget.Global);
+    await c.update('includeEditorContext', includeContext, vscode.ConfigurationTarget.Global);
+    await this.ctx.globalState.update(STATE_ONBOARDED, true);
+    await this.postInit();
+  }
+
+  async showOnboarding(): Promise<void> {
+    await this.focus();
+    this.post({ type: 'onboarding', hasKey: Boolean(await this.getApiKey()) });
+  }
+
+  /** Barcha HB AI ma'lumotlarini o'chiradi (suhbatlar, checkpointlar, qoidalar, kalit). */
+  async clearData(confirm = true): Promise<boolean> {
+    if (confirm) {
+      const ok = await vscode.window.showWarningMessage(
+        'HB AI ma’lumotlari o‘chirilsinmi? Barcha suhbatlar, checkpointlar, ruxsat qoidalari va API kalit o‘chadi.',
+        { modal: true },
+        'O‘chirish',
+      );
+      if (ok !== 'O‘chirish') return false;
+    }
+    if (this.busy) await this.stop();
+    const root = this.ctx.globalStorageUri.fsPath;
+    for (const d of ['sessions', 'checkpoints']) fs.rmSync(path.join(root, d), { recursive: true, force: true });
+    this.updater.clearCache();
+    await this.policy.clearAll();
+    await this.ctx.secrets.delete(SECRET_KEY);
+    for (const k of [STATE_ACTIVE_SESSION, LEGACY_STATE_MESSAGES, LEGACY_STATE_SDK_SESSION]) await this.ctx.workspaceState.update(k, undefined);
+    await this.ctx.globalState.update(STATE_ONBOARDED, undefined);
+    fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
+    this.session = this.blankSession();
+    this.client.permissions.resetSessionAllowances();
+    await this.postInit();
+    if (confirm) void vscode.window.showInformationMessage('HB AI: barcha ma’lumotlar o‘chirildi.');
+    return true;
+  }
+
+  async uninstall(): Promise<void> {
+    const pick = await vscode.window.showWarningMessage(
+      'HB AI kengaytmasini o‘chirasizmi?',
+      { modal: true, detail: '“Ma’lumotlari bilan” — suhbatlar, checkpointlar, ruxsat qoidalari va API kalit ham o‘chiriladi.' },
+      'O‘chirish',
+      'Ma’lumotlari bilan o‘chirish',
+    );
+    if (!pick) return;
+    if (pick === 'Ma’lumotlari bilan o‘chirish') await this.clearData(false);
+    try {
+      await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', this.ctx.extension.id);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`HB AI o‘chirilmadi: ${(e as Error).message}. Extensions panelidan qo‘lda o‘chiring.`);
+      return;
+    }
+    const r = await vscode.window.showInformationMessage('HB AI o‘chirildi. Oynani qayta yuklang.', 'Qayta yuklash');
+    if (r) await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
+
+  /** "⋯" menyusi — boshqa kengaytmalardagi kabi barcha amallar bir joyda. */
+  async showMenu(): Promise<void> {
+    type Item = vscode.QuickPickItem & { cmd?: HostCommand | 'permissions' | 'history' | 'clearKey' };
+    const items: Item[] = [
+      { label: '$(shield) Ruxsatlar va qoidalar', cmd: 'permissions' },
+      { label: '$(history) Suhbatlar tarixi', cmd: 'history' },
+      { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: '$(sync) Yangilanishni tekshirish', description: `joriy: ${this.updater.currentVersion}`, cmd: 'checkUpdates' },
+      { label: '$(versions) Boshqa versiyani o‘rnatish…', cmd: 'installVersion' },
+      { label: '$(github) Release’lar va o‘zgarishlar', cmd: 'openReleases' },
+      { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: '$(rocket) Boshlang‘ich sozlash', cmd: 'onboarding' },
+      { label: '$(key) API kalitni o‘zgartirish', cmd: 'setApiKey' },
+      { label: '$(settings-gear) Sozlamalar', cmd: 'openSettings' },
+      { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: '$(trash) Ma’lumotlarni tozalash…', cmd: 'clearData' },
+      { label: '$(close) Kengaytmani o‘chirish (Uninstall)…', cmd: 'uninstall' },
+    ];
+    const pick = await vscode.window.showQuickPick(items, { title: `HB AI ${this.updater.currentVersion}` });
+    if (!pick?.cmd) return;
+    if (pick.cmd === 'permissions') return this.showPermissions();
+    if (pick.cmd === 'history') return this.showHistory();
+    await this.runHostCommand(pick.cmd as HostCommand);
+  }
+
+  async runHostCommand(c: HostCommand): Promise<void> {
+    switch (c) {
+      case 'checkUpdates':
+        return this.updater.check(true);
+      case 'installVersion':
+        return this.updater.pickVersion();
+      case 'openReleases':
+        await vscode.env.openExternal(vscode.Uri.parse(this.updater.releasesUrl()));
+        return;
+      case 'uninstall':
+        return this.uninstall();
+      case 'clearData':
+        await this.clearData();
+        return;
+      case 'onboarding':
+        return this.showOnboarding();
+      case 'menu':
+        return this.showMenu();
+      case 'setApiKey':
+        if (await this.setApiKey()) this.post({ type: 'key_status', hasKey: true });
+        return;
+      case 'openSettings':
+        await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:behzod.hb-ai');
+        return;
+    }
+  }
+
+  // ---------- webview xabarlari ----------
   private async onMessage(m: WebviewMessage): Promise<void> {
     switch (m.type) {
       case 'ready':
         await this.postInit();
         break;
       case 'send':
-        await this.runTurn(m.text);
+        await this.runTurn(m.text, m.images ?? [], m.includeContext ?? this.includeContext());
         break;
       case 'stop':
         await this.stop();
@@ -234,11 +614,10 @@ class ChatProvider implements vscode.WebviewViewProvider {
         break;
       case 'deleteSession': {
         this.store.delete(m.id);
+        this.checkpoints.deleteSession(m.id);
         if (m.id === this.session.id) {
           if (this.busy) await this.stop();
-          this.session = this.blankSession();
-          void this.ctx.workspaceState.update(STATE_ACTIVE_SESSION, undefined);
-          this.post({ type: 'reset' });
+          this.startFresh();
         }
         this.sendSessions();
         break;
@@ -257,14 +636,10 @@ class ChatProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'setModel':
-        await vscode.workspace.getConfiguration('hbAi').update('model', m.model, vscode.ConfigurationTarget.Global);
+        await cfg().update('model', m.model, vscode.ConfigurationTarget.Global);
         break;
       case 'setMode':
-        if ((MODES as string[]).includes(m.mode)) {
-          await vscode.workspace
-            .getConfiguration('hbAi')
-            .update('permissionMode', m.mode, vscode.ConfigurationTarget.Global);
-        }
+        if ((MODES as string[]).includes(m.mode)) await cfg().update('permissionMode', m.mode, vscode.ConfigurationTarget.Global);
         break;
       case 'searchFiles':
         this.post({ type: 'files', query: m.query, files: await this.searchFiles(m.query) });
@@ -279,17 +654,69 @@ class ChatProvider implements vscode.WebviewViewProvider {
         await vscode.env.clipboard.writeText(m.text);
         break;
       case 'permission': {
-        const resolve = this.pending.get(m.id);
-        if (resolve) {
-          this.pending.delete(m.id);
-          resolve(
-            m.behavior === 'allow'
-              ? { behavior: 'allow', alwaysAllowTool: m.always }
-              : { behavior: 'deny', message: 'Foydalanuvchi rad etdi.' },
-          );
+        if (m.behavior === 'deny') {
+          this.resolvePermission(m.id, { behavior: 'deny', message: 'Foydalanuvchi rad etdi.' });
+          break;
         }
+        if (m.persist && m.rule) {
+          const err = await this.policy.add(m.persist, 'allow', m.rule);
+          if (err) void vscode.window.showWarningMessage(`HB AI: qoida saqlanmadi (${err}). Faqat shu safar ruxsat berildi.`);
+          else this.postPermissions();
+          this.resolvePermission(m.id, { behavior: 'allow', scope: 'once' });
+          break;
+        }
+        this.resolvePermission(m.id, { behavior: 'allow', scope: m.scope ?? (m.always ? 'session-tool' : 'once'), rule: m.rule });
+        if (m.scope && m.scope !== 'once') setTimeout(() => this.postPermissions(), 0);
         break;
       }
+      case 'openDiff':
+        if (!(await this.diffs.open(m.id, false))) void vscode.window.showInformationMessage('HB AI: diff mavjud emas.');
+        break;
+      case 'openToolDiff':
+        if (!(await this.diffs.openAfter(`after:${m.toolUseId}`))) {
+          void vscode.window.showInformationMessage('HB AI: bu o‘zgarish uchun diff saqlanmagan (oyna qayta yuklangan bo‘lishi mumkin).');
+        }
+        break;
+      case 'rewind':
+        await this.rewind(m.messageId);
+        break;
+      case 'getPermissions':
+        this.postPermissions(m.open);
+        break;
+      case 'setAutoApprove':
+        await this.policy.setAutoApprove(m.value);
+        this.postPermissions();
+        break;
+      case 'addRule':
+        await this.addRule(m.scope, m.kind, m.rule);
+        break;
+      case 'removeRule':
+        await this.removeRule(m.scope, m.kind, m.rule);
+        break;
+      case 'pickAttachments':
+        await this.pickAttachments();
+        break;
+      case 'dropUris': {
+        const uris: vscode.Uri[] = [];
+        for (const u of m.uris.slice(0, 20)) {
+          try {
+            uris.push(vscode.Uri.parse(u, true));
+          } catch {
+            /* noto'g'ri URI */
+          }
+        }
+        this.handleFiles(uris);
+        break;
+      }
+      case 'setIncludeContext':
+        await cfg().update('includeEditorContext', m.value, vscode.ConfigurationTarget.Global);
+        break;
+      case 'onboardingDone':
+        await this.finishOnboarding(m.profile, m.checkUpdates, m.includeContext);
+        break;
+      case 'hostCommand':
+        await this.runHostCommand(m.command);
+        break;
     }
   }
 
@@ -301,7 +728,8 @@ class ChatProvider implements vscode.WebviewViewProvider {
 
   private async openFile(p: string): Promise<void> {
     const root = workspaceCwd();
-    const abs = path.resolve(path.isAbsolute(p) ? p : path.join(root, p));
+    const clean = p.replace(/#L\d+(-\d+)?$/, '').replace(/:(\d+)(:\d+)?$/, '');
+    const abs = path.resolve(path.isAbsolute(clean) ? clean : path.join(root, clean));
     // Webview matni model chiqishidan keladi — faqat loyiha papkasi ichidagi fayllarni ochamiz.
     const rel = path.relative(root, abs);
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -315,7 +743,8 @@ class ChatProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async runTurn(text: string): Promise<void> {
+  // ---------- turn ----------
+  private async runTurn(text: string, rawImages: ImageAttachment[], includeContext: boolean): Promise<void> {
     const prompt = text.trim();
     if (!prompt || this.busy) return;
 
@@ -326,10 +755,22 @@ class ChatProvider implements vscode.WebviewViewProvider {
     }
     if (!apiKey) return;
 
+    const images = rawImages
+      .filter((i) => Object.values(IMAGE_TYPES).includes(i.mediaType) && typeof i.data === 'string' && i.data.length <= (MAX_IMAGE_BYTES * 4) / 3 + 16)
+      .slice(0, MAX_IMAGES);
+
     const cwd = workspaceCwd();
     this.client.setProjectRoot(cwd);
 
-    const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', content: prompt, createdAt: Date.now() };
+    const ectx = includeContext ? editorContext() : null;
+    const contextLabels = [...(ectx ? [`📄 ${ectx.label}`] : []), ...images.map((i) => `🖼 ${i.name}`)];
+    const userMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: prompt,
+      createdAt: Date.now(),
+      ...(contextLabels.length ? { context: contextLabels } : {}),
+    };
     if (this.session.messages.length === 0) {
       this.session.title = makeTitle(prompt);
       this.session.createdAt = userMsg.createdAt;
@@ -342,19 +783,35 @@ class ChatProvider implements vscode.WebviewViewProvider {
 
     this.busy = true;
     this.post({ type: 'busy', busy: true });
+    const useCheckpoints = this.checkpointsEnabled();
+    if (useCheckpoints) this.checkpoints.begin(this.session.id, userMsg.id);
 
     try {
       await this.client.runTurn({
-        prompt,
+        prompt: ectx ? `${ectx.prompt}${prompt}` : prompt,
+        images,
         cwd,
         model: this.model(),
         permissionMode: this.mode(),
         resumeSdkSessionId: this.session.sdkSessionId,
+        resumeSessionAt: this.session.resumeAt ?? null,
         apiKey,
         onEvent: (ev) => this.onAgentEvent(ev),
         onPermissionRequest: (req) => this.askPermission(req),
+        onBeforeFileChange: (_tool, input, toolUseId) => {
+          const fp = input['file_path'] ?? input['notebook_path'];
+          if (typeof fp !== 'string' || !fp) return;
+          const abs = path.resolve(cwd, fp);
+          if (useCheckpoints) this.checkpoints.snapshot(abs);
+          const before = readSnapshot(abs);
+          if (!before.skipped) {
+            this.diffs.prepareAfter(`after:${toolUseId}`, abs, before.content ?? '');
+            this.diffs.trim();
+          }
+        },
       });
     } finally {
+      this.checkpoints.end();
       this.busy = false;
       this.persist();
       this.post({ type: 'busy', busy: false });
@@ -362,19 +819,25 @@ class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private askPermission(req: PendingPermissionRequest): Promise<PermissionDecision> {
-    const { resolve: sdkResolve, ...serializable } = req;
+    const { resolve: sdkResolve, rawInput, ...serializable } = req;
+    const cwd = workspaceCwd();
+    const diffAvailable = Boolean(rawInput && EDIT_TOOLS.has(req.toolName) && this.diffs.prepare(req.id, req.toolName, rawInput, cwd));
     return new Promise<PermissionDecision>((resolve) => {
       this.pending.set(req.id, (d) => {
         sdkResolve(d);
         resolve(d);
       });
-      this.post({ type: 'permission', request: serializable });
+      this.post({ type: 'permission', request: { ...serializable, diffAvailable } });
+      if (diffAvailable && cfg().get<boolean>('diff.autoOpen', true)) void this.diffs.open(req.id, true);
     });
   }
 
   private onAgentEvent(ev: NormalizedAgentEvent): void {
     if (ev.type === 'permission_requested') return;
-    if (ev.type === 'session_started') this.session.sdkSessionId = ev.sdkSessionId;
+    if (ev.type === 'session_started') {
+      this.session.sdkSessionId = ev.sdkSessionId;
+      this.session.resumeAt = null; // rewind nuqtasi ishlatildi
+    }
     if (ev.type === 'assistant_message') {
       this.session.messages.push({ id: ev.uuid, role: 'assistant', content: ev.text, createdAt: Date.now() });
       this.persist();
@@ -386,7 +849,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
     const nonce = crypto.randomBytes(16).toString('hex');
     const script = webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'webview.js'));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'webview.css'));
-    const csp = `default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none';`;
+    const csp = `default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource} data:; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none';`;
+    const icon = (d: string) =>
+      `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
     return `<!DOCTYPE html>
 <html lang="uz"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
@@ -398,14 +863,17 @@ class ChatProvider implements vscode.WebviewViewProvider {
     <span class="logo" aria-hidden="true">✻</span>
     <span id="title" class="title" title="Qayta nomlash uchun ikki marta bosing">Yangi suhbat</span>
     <div class="spacer"></div>
-    <button id="history" class="icon" title="Suhbatlar tarixi" aria-label="Suhbatlar tarixi">
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
-    </button>
-    <button id="new" class="icon" title="Yangi suhbat" aria-label="Yangi suhbat">
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-    </button>
+    <button id="perm-btn" class="icon" title="Ruxsatlar va qoidalar" aria-label="Ruxsatlar va qoidalar">${icon('<path d="M8 1.8 3 3.6v4c0 3 2.2 5.4 5 6.6 2.8-1.2 5-3.6 5-6.6v-4z"/>')}</button>
+    <button id="history" class="icon" title="Suhbatlar tarixi" aria-label="Suhbatlar tarixi">${icon('<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>')}</button>
+    <button id="new" class="icon" title="Yangi suhbat" aria-label="Yangi suhbat">${icon('<path d="M8 3v10M3 8h10"/>')}</button>
+    <button id="more" class="icon" title="Boshqa amallar (yangilash, versiyalar, o‘chirish…)" aria-label="Boshqa amallar">${icon('<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>')}</button>
   </header>
   <div id="notice" class="notice" hidden></div>
+  <section id="onboarding" class="panel onboarding" hidden></section>
+  <section id="perm-panel" class="panel" hidden>
+    <div class="panel-head"><span class="panel-title">Ruxsatlar va qoidalar</span><div class="spacer"></div><button id="perm-close" class="icon" title="Yopish" aria-label="Yopish">✕</button></div>
+    <div id="perm-body" class="perm-body"></div>
+  </section>
   <section id="history-panel" class="panel" hidden>
     <div class="panel-head">
       <input id="history-search" type="text" placeholder="Suhbatlarni qidirish…" aria-label="Suhbatlarni qidirish">
@@ -429,12 +897,15 @@ class ChatProvider implements vscode.WebviewViewProvider {
   </div>
   <footer>
     <div id="usage" class="muted"></div>
-    <div class="composer">
+    <div class="composer" id="composer">
       <div id="menu" class="menu" role="listbox" hidden></div>
-      <textarea id="input" rows="1" aria-label="Xabar" placeholder="HB AI ga yozing…  (/ buyruqlar, @ fayllar)"></textarea>
+      <div id="attachments" class="attachments" hidden></div>
+      <textarea id="input" rows="1" aria-label="Xabar" placeholder="HB AI ga yozing…  (/ buyruqlar, @ fayllar, rasmni joylashtiring)"></textarea>
       <div class="composer-bar">
-        <button id="mode" class="chip" title="Ruxsat rejimi" aria-haspopup="listbox"></button>
+        <button id="attach" class="icon" title="Rasm yoki fayl biriktirish" aria-label="Biriktirish">${icon('<path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3L6.5 11.1a1.2 1.2 0 0 1-1.7-1.7L10 4.3"/>')}</button>
+        <button id="mode" class="chip" title="Ruxsat rejimi (Shift+Tab)" aria-haspopup="listbox"></button>
         <button id="model" class="chip" title="Modelni almashtirish" aria-haspopup="listbox"></button>
+        <button id="ctx" class="chip ctx" title="Ochiq fayl / belgilangan kod xabarga qo‘shiladi (bosib o‘chirish)" hidden></button>
         <div class="spacer"></div>
         <button id="send" class="round" title="Yuborish" aria-label="Yuborish">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
@@ -471,17 +942,34 @@ function ensureNativeBinaryExecutable(ctx: vscode.ExtensionContext): void {
 
 export function activate(ctx: vscode.ExtensionContext): void {
   ensureNativeBinaryExecutable(ctx);
-  const provider = new ChatProvider(ctx);
+  const diffs = new DiffViewer();
+  const updater = new Updater(ctx);
+  const provider = new ChatProvider(ctx, diffs, updater);
+  const reg = (id: string, fn: (...args: never[]) => unknown) => vscode.commands.registerCommand(id, fn);
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider('hbAi.chatView', provider, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.commands.registerCommand('hbAi.newChat', () => provider.newChat()),
-    vscode.commands.registerCommand('hbAi.history', () => provider.showHistory()),
-    vscode.commands.registerCommand('hbAi.setApiKey', () => provider.setApiKey()),
-    vscode.commands.registerCommand('hbAi.clearApiKey', () => provider.clearApiKey()),
-    vscode.commands.registerCommand('hbAi.stop', () => provider.stop()),
+    vscode.workspace.registerTextDocumentContentProvider(PROPOSED_SCHEME, diffs),
+    vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, diffs),
+    reg('hbAi.newChat', () => provider.newChat()),
+    reg('hbAi.history', () => provider.showHistory()),
+    reg('hbAi.setApiKey', () => provider.setApiKey()),
+    reg('hbAi.clearApiKey', () => provider.clearApiKey()),
+    reg('hbAi.stop', () => provider.stop()),
+    reg('hbAi.permissions', () => provider.showPermissions()),
+    reg('hbAi.checkUpdates', () => updater.check(true)),
+    reg('hbAi.installVersion', () => updater.pickVersion()),
+    reg('hbAi.openReleases', () => vscode.env.openExternal(vscode.Uri.parse(updater.releasesUrl()))),
+    reg('hbAi.onboarding', () => provider.showOnboarding()),
+    reg('hbAi.clearData', () => provider.clearData()),
+    reg('hbAi.uninstall', () => provider.uninstall()),
+    reg('hbAi.menu', () => provider.showMenu()),
+    reg('hbAi.insertSelection', () => provider.insertSelection()),
+    reg('hbAi.diff.accept', (uri?: vscode.Uri) => provider.acceptDiff(uri)),
+    reg('hbAi.diff.reject', (uri?: vscode.Uri) => provider.rejectDiff(uri)),
   );
+  void updater.checkOnStartup();
 }
 
 export function deactivate(): void {}

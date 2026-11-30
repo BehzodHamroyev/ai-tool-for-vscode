@@ -2,9 +2,9 @@
   "name": "hb-ai",
   "displayName": "HB AI",
   "description": "HB AI — VS Code ichidagi coding agent (Claude Agent SDK asosida)",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "behzod",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -36,23 +36,89 @@
     "commands": [
       {
         "command": "hbAi.newChat",
-        "title": "HB AI: Yangi suhbat"
+        "title": "Yangi suhbat",
+        "category": "HB AI",
+        "icon": "$(add)"
       },
       {
         "command": "hbAi.history",
-        "title": "HB AI: Suhbatlar tarixi"
+        "title": "Suhbatlar tarixi",
+        "category": "HB AI",
+        "icon": "$(history)"
+      },
+      {
+        "command": "hbAi.permissions",
+        "title": "Ruxsatlar va qoidalar",
+        "category": "HB AI",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "hbAi.menu",
+        "title": "Boshqa amallar…",
+        "category": "HB AI",
+        "icon": "$(ellipsis)"
       },
       {
         "command": "hbAi.setApiKey",
-        "title": "HB AI: API kalitni kiritish"
+        "title": "API kalitni kiritish",
+        "category": "HB AI"
       },
       {
         "command": "hbAi.clearApiKey",
-        "title": "HB AI: API kalitni o‘chirish"
+        "title": "API kalitni o‘chirish",
+        "category": "HB AI"
       },
       {
         "command": "hbAi.stop",
-        "title": "HB AI: To‘xtatish"
+        "title": "To‘xtatish",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.checkUpdates",
+        "title": "Yangilanishni tekshirish",
+        "category": "HB AI",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "hbAi.installVersion",
+        "title": "Boshqa versiyani o‘rnatish…",
+        "category": "HB AI",
+        "icon": "$(versions)"
+      },
+      {
+        "command": "hbAi.openReleases",
+        "title": "Release’lar va o‘zgarishlar (GitHub)",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.onboarding",
+        "title": "Boshlang‘ich sozlash",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.clearData",
+        "title": "Barcha ma’lumotlarni tozalash…",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.uninstall",
+        "title": "Kengaytmani o‘chirish (Uninstall)…",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.insertSelection",
+        "title": "Belgilangan kodni HB AI’ga qo‘shish",
+        "category": "HB AI"
+      },
+      {
+        "command": "hbAi.diff.accept",
+        "title": "HB AI: o‘zgarishni qabul qilish",
+        "icon": "$(check)"
+      },
+      {
+        "command": "hbAi.diff.reject",
+        "title": "HB AI: o‘zgarishni rad etish",
+        "icon": "$(close)"
       }
     ],
     "configuration": {
@@ -76,9 +142,192 @@
             "Faqat o‘qiydi va reja tuzadi"
           ],
           "default": "default",
-          "description": "Agent ruxsat rejimi"
+          "description": "Agent ruxsat rejimi",
+          "scope": "application"
+        },
+        "hbAi.autoApprove": {
+          "type": "object",
+          "scope": "application",
+          "default": {
+            "edits": false,
+            "commands": false,
+            "web": false,
+            "mcp": false
+          },
+          "properties": {
+            "edits": {
+              "type": "boolean",
+              "description": "Loyiha ichidagi fayl tahrirlari so‘ramasdan"
+            },
+            "commands": {
+              "type": "boolean",
+              "description": "Xavfli bo‘lmagan terminal buyruqlari so‘ramasdan"
+            },
+            "web": {
+              "type": "boolean",
+              "description": "WebFetch / WebSearch so‘ramasdan"
+            },
+            "mcp": {
+              "type": "boolean",
+              "description": "MCP tool’lari so‘ramasdan"
+            }
+          },
+          "additionalProperties": false,
+          "markdownDescription": "Avtomatik ruxsat toifalari. Loyihadan tashqari va xavfli amallar baribir so‘raladi."
+        },
+        "hbAi.permissions.allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Barcha loyihalar uchun **ruxsat** qoidalari. Masalan: `Bash(npm test:*)`, `Edit(src/**)`, `WebFetch(domain:github.com)`."
+        },
+        "hbAi.permissions.ask": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Har doim **so‘raladigan** amallar (ruxsat qoidalaridan ustun). Masalan: `Bash(git push:*)`."
+        },
+        "hbAi.permissions.deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "**Taqiqlangan** amallar (eng yuqori ustuvorlik). Masalan: `Read(.env)`, `Bash(rm:*)`."
+        },
+        "hbAi.includeEditorContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ochiq fayl nomi va belgilangan kodni xabarga avtomatik qo‘shish"
+        },
+        "hbAi.diff.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Fayl tahriri uchun ruxsat so‘ralganda taklif qilingan o‘zgarishni diff oynasida avtomatik ochish"
+        },
+        "hbAi.checkpoints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Har xabardan oldin o‘zgargan fayllarni saqlash (↶ tugmasi bilan qaytarish uchun)"
+        },
+        "hbAi.updates.checkOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Ishga tushganda (kuniga bir marta) GitHub Releases’dan yangi versiyani tekshirish"
+        },
+        "hbAi.updates.includePrerelease": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Beta (pre-release) versiyalarni ham taklif qilish"
+        },
+        "hbAi.updates.repository": {
+          "type": "string",
+          "default": "BehzodHamroyev/ai-tool-for-vscode",
+          "scope": "application",
+          "description": "Yangilanishlar olinadigan GitHub repo (owner/repo)"
         }
       }
+    },
+    "keybindings": [
+      {
+        "command": "hbAi.insertSelection",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "hbAi.chatView.focus",
+        "key": "ctrl+escape",
+        "mac": "cmd+escape"
+      },
+      {
+        "command": "hbAi.diff.accept",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "resourceScheme == hb-ai-proposed"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "hbAi.permissions",
+          "when": "view == hbAi.chatView",
+          "group": "0_main@1"
+        },
+        {
+          "command": "hbAi.checkUpdates",
+          "when": "view == hbAi.chatView",
+          "group": "1_update@1"
+        },
+        {
+          "command": "hbAi.installVersion",
+          "when": "view == hbAi.chatView",
+          "group": "1_update@2"
+        },
+        {
+          "command": "hbAi.openReleases",
+          "when": "view == hbAi.chatView",
+          "group": "1_update@3"
+        },
+        {
+          "command": "hbAi.onboarding",
+          "when": "view == hbAi.chatView",
+          "group": "2_settings@1"
+        },
+        {
+          "command": "hbAi.setApiKey",
+          "when": "view == hbAi.chatView",
+          "group": "2_settings@2"
+        },
+        {
+          "command": "hbAi.clearData",
+          "when": "view == hbAi.chatView",
+          "group": "3_danger@1"
+        },
+        {
+          "command": "hbAi.uninstall",
+          "when": "view == hbAi.chatView",
+          "group": "3_danger@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "hbAi.diff.accept",
+          "when": "resourceScheme == hb-ai-proposed",
+          "group": "navigation@1"
+        },
+        {
+          "command": "hbAi.diff.reject",
+          "when": "resourceScheme == hb-ai-proposed",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "hbAi.insertSelection",
+          "when": "editorTextFocus",
+          "group": "hbAi@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "hbAi.diff.accept",
+          "when": "resourceScheme == hb-ai-proposed"
+        },
+        {
+          "command": "hbAi.diff.reject",
+          "when": "resourceScheme == hb-ai-proposed"
+        }
+      ]
     }
   },
   "scripts": {

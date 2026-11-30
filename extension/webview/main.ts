@@ -1,8 +1,15 @@
 import type { ChatMessage, DiffPreview } from '../../src/app/types.js';
+import type { AutoApprove } from '../../src/agent/permissions.js';
+import type { RuleKind, RuleSet } from '../../src/agent/rules.js';
 import type {
+  HostCommand,
   HostMessage,
+  ImageAttachment,
   ModelOption,
   PermissionModeId,
+  PermissionProfile,
+  PermissionsState,
+  RuleScope,
   SerializablePermission,
   SessionMeta,
   WebviewMessage,
@@ -35,8 +42,19 @@ const historySearch = $<HTMLInputElement>('history-search');
 const historyClose = $<HTMLButtonElement>('history-close');
 const menuEl = $<HTMLElement>('menu');
 const toBottomBtn = $<HTMLButtonElement>('tobottom');
+const permBtn = $<HTMLButtonElement>('perm-btn');
+const moreBtn = $<HTMLButtonElement>('more');
+const permPanel = $<HTMLElement>('perm-panel');
+const permBody = $<HTMLElement>('perm-body');
+const permClose = $<HTMLButtonElement>('perm-close');
+const onboardingEl = $<HTMLElement>('onboarding');
+const attachBtn = $<HTMLButtonElement>('attach');
+const attachmentsEl = $<HTMLElement>('attachments');
+const ctxBtn = $<HTMLButtonElement>('ctx');
+const composerEl = $<HTMLElement>('composer');
 
 const DEFAULT_TITLE = 'Yangi suhbat';
+const EDIT_TOOL_NAMES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 const MODE_LABELS: Record<PermissionModeId, { label: string; desc: string }> = {
   default: { label: 'Ruxsat so‘rash', desc: 'Har bir amal uchun so‘raydi' },
@@ -51,6 +69,11 @@ const COMMANDS = [
   { id: 'history', label: '/history', desc: 'Suhbatlar tarixi' },
   { id: 'model', label: '/model', desc: 'Modelni almashtirish' },
   { id: 'mode', label: '/mode', desc: 'Ruxsat rejimini almashtirish' },
+  { id: 'permissions', label: '/permissions', desc: 'Ruxsatlar va qoidalar' },
+  { id: 'attach', label: '/attach', desc: 'Rasm yoki fayl biriktirish' },
+  { id: 'update', label: '/update', desc: 'Yangilanishni tekshirish' },
+  { id: 'versions', label: '/versions', desc: 'Boshqa versiyani o‘rnatish' },
+  { id: 'settings', label: '/settings', desc: 'Boshlang‘ich sozlash (ruxsat profili va h.k.)' },
   { id: 'help', label: '/help', desc: 'Yordam' },
 ];
 
@@ -64,6 +87,11 @@ let stick = true; // pastga yopishib turish (foydalanuvchi yuqoriga skroll qilsa
 let sessions: SessionMeta[] = [];
 let activeSessionId: string | null = null;
 let awaitingList = false;
+let pendingImages: ImageAttachment[] = [];
+let includeContext = true;
+let ctxLabel: string | null = null;
+let permState: PermissionsState | null = null;
+let hasKeyNow = false;
 
 let streamingEl: HTMLElement | null = null;
 let streamingBody: HTMLElement | null = null;
@@ -71,7 +99,7 @@ let streamingText = '';
 let thinkingEl: HTMLElement | null = null;
 let currentGroup: ToolGroup | null = null;
 let todoEl: HTMLElement | null = null;
-let pendingPermEl: { el: HTMLElement; id: string } | null = null;
+let pendingPermEl: { el: HTMLElement; id: string; req: SerializablePermission } | null = null;
 
 interface ToolGroup {
   el: HTMLElement;
@@ -81,6 +109,7 @@ interface ToolGroup {
   userToggled: boolean;
 }
 interface ToolState {
+  id: string;
   el: HTMLElement;
   name: string;
   summary: string;
@@ -97,7 +126,7 @@ const rawText = new WeakMap<HTMLElement, string>();
 // ---------- yordamchilar ----------
 function syncEmpty(): void {
   const hasContent = messagesEl.querySelector(':scope > :not(.thinking)') !== null;
-  emptyEl.hidden = hasContent || appEl.classList.contains('show-history');
+  emptyEl.hidden = hasContent || appEl.classList.contains('show-panel');
 }
 
 function isNearBottom(): boolean {
@@ -141,13 +170,32 @@ function addSystem(markdown: string): void {
 }
 
 // ---------- xabarlar ----------
-function addBubble(role: ChatMessage['role'], text: string): { root: HTMLElement; body: HTMLElement } {
+function addBubble(
+  role: ChatMessage['role'],
+  text: string,
+  opts: { id?: string; context?: string[] } = {},
+): { root: HTMLElement; body: HTMLElement } {
   const root = document.createElement('div');
   root.className = `msg ${role}`;
+  if (opts.context?.length) {
+    const chips = document.createElement('div');
+    chips.className = 'msg-ctx';
+    chips.innerHTML = opts.context.map((c) => `<span class="ctx-chip">${esc(c)}</span>`).join('');
+    root.appendChild(chips);
+  }
   const body = document.createElement('div');
   body.className = 'md';
   body.innerHTML = role === 'user' ? esc(text).replace(/\n/g, '<br>') : renderMarkdown(text);
   root.appendChild(body);
+  if (role === 'user' && opts.id) {
+    const rw = document.createElement('button');
+    rw.className = 'msg-rewind icon';
+    rw.title = 'Shu xabardan oldingi holatga qaytarish (fayllar va/yoki suhbat)';
+    rw.setAttribute('aria-label', 'Qaytarish');
+    rw.textContent = '↶';
+    rw.dataset['rewind'] = opts.id;
+    root.appendChild(rw);
+  }
   if (role !== 'system') {
     const copy = document.createElement('button');
     copy.className = 'msg-copy icon';
@@ -224,6 +272,9 @@ function renderTool(t: ToolState): void {
   }
   if (t.output) parts.push(`<div class="kv"><span class="muted">Natija</span> ${esc(t.output)}</div>`);
   if (t.diff) parts.push(diffHtml(t.diff));
+  if (t.status === 'done' && EDIT_TOOL_NAMES.has(t.name)) {
+    parts.push(`<div class="kv"><button class="link-btn" data-tool-diff="${esc(t.id)}">Editor’da diffni ochish</button></div>`);
+  }
   const expandable = parts.length > 0;
   t.el.className = `tool ${t.status}${expandable ? ' expandable' : ''}${wasOpen || (t.diff && t.status === 'done') ? ' open' : ''}`;
   t.el.innerHTML = `<button class="tool-head" ${expandable ? '' : 'tabindex="-1"'}>${toolIcon(t.status)} <b>${esc(t.name)}</b> <span class="tool-sum">${esc(t.summary)}</span>${
@@ -247,7 +298,7 @@ function startTool(id: string, name: string, summary: string, filePath?: string)
   if (name === 'TodoWrite') return; // alohida karta
   if (!currentGroup) currentGroup = newGroup();
   const el = document.createElement('div');
-  const t: ToolState = { el, name, summary, filePath, status: 'running', input: earlyInputs.get(id) };
+  const t: ToolState = { id, el, name, summary, filePath, status: 'running', input: earlyInputs.get(id) };
   earlyInputs.delete(id);
   tools.set(id, t);
   currentGroup.count++;
@@ -278,40 +329,111 @@ function renderTodos(input: Record<string, unknown>): void {
 }
 
 // ---------- ruxsat ----------
+const TOOL_LABEL: Record<string, string> = { Edit: 'fayl tahrirlari', Bash: 'terminal buyruqlari', PowerShell: 'PowerShell buyruqlari' };
+
 function showPermission(req: SerializablePermission): void {
   currentGroup = null;
   const warn = req.highRiskCommand
-    ? `<div class="warn">Xavfli buyruq: ${esc(req.highRiskReason ?? '')}</div>`
+    ? `<div class="warn">⚠ Xavfli buyruq: ${esc(req.highRiskReason ?? '')} — har safar so‘raladi</div>`
     : req.outsideRoot
-      ? '<div class="warn">Loyiha papkasidan tashqarida!</div>'
+      ? '<div class="warn">⚠ Loyiha papkasidan tashqarida — har safar so‘raladi</div>'
       : '';
+  const btns: Array<{ a: string; label: string; cls?: string }> = [{ a: 'once', label: 'Ruxsat' }];
+  if (req.canAlwaysAllow) {
+    if (req.suggestedRule && req.suggestedRule !== req.wholeToolRule) {
+      btns.push({ a: 'session-rule', label: `Shu suhbatda: <code>${esc(req.suggestedRule)}</code>`, cls: 'secondary' });
+    }
+    if (req.wholeToolRule) {
+      const what = TOOL_LABEL[req.wholeToolRule] ?? req.wholeToolRule;
+      btns.push({ a: 'session-tool', label: `Shu suhbatda barcha ${esc(what)}`, cls: 'secondary' });
+    }
+    btns.push({ a: 'save', label: 'Qoida qilib saqlash…', cls: 'secondary' });
+  }
+  btns.push({ a: 'deny', label: 'Rad etish', cls: 'secondary' });
+
   const el = document.createElement('div');
   el.className = 'card permission';
   el.innerHTML = `<div class="card-title">HB AI ruxsat so‘ramoqda: <b>${esc(req.toolName)}</b></div>
      <div class="perm-sum">${esc(req.summary)}</div>${warn}
      <details><summary>Tafsilot</summary><pre><code>${esc(req.inputPreview)}</code></pre></details>
-     <div class="actions">
-       <button data-a="allow">Ruxsat <kbd>1</kbd></button>
-       <button data-a="always" class="secondary">Doim ruxsat (sessiya) <kbd>2</kbd></button>
-       <button data-a="deny" class="secondary">Rad etish <kbd>3</kbd></button>
+     ${req.diffAvailable ? '<div class="kv"><button class="link-btn" data-a="diff">Diffni editor’da ko‘rish (✓/✕ u yerda ham bor)</button></div>' : ''}
+     <div class="actions perm-actions">${btns
+       .map((b, i) => `<button data-a="${b.a}" class="${b.cls ?? ''}">${b.label} <kbd>${i + 1}</kbd></button>`)
+       .join('')}</div>
+     <div class="perm-save" hidden>
+       <input class="rule-input" type="text" value="${esc(req.suggestedRule ?? req.wholeToolRule ?? req.toolName)}" aria-label="Qoida" spellcheck="false">
+       <select class="rule-scope" aria-label="Qayerga saqlash">
+         <option value="project">Shu loyiha uchun</option>
+         <option value="user">Barcha loyihalar uchun</option>
+       </select>
+       <button data-a="save-confirm">Saqlash va ruxsat</button>
+       <div class="muted rule-help">Masalan: <code>Bash(npm test:*)</code>, <code>Edit(src/**)</code>, <code>WebFetch(domain:github.com)</code></div>
      </div>`;
   appendEl(el);
-  pendingPermEl = { el, id: req.id };
+  pendingPermEl = { el, id: req.id, req };
   updateThinking();
-  el.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
-    b.addEventListener('click', () => resolvePermission(b.dataset['a'] ?? 'deny')),
-  );
+  el.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (b) resolvePermission(b.dataset['a'] ?? 'deny');
+  });
+  el.querySelector<HTMLInputElement>('.rule-input')?.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') resolvePermission('save-confirm');
+  });
   scrollDown(true);
+}
+
+function markPermission(el: HTMLElement, allowed: boolean, note = ''): void {
+  el.querySelector('.perm-actions')!.innerHTML = `<span class="muted">${allowed ? '✓ Ruxsat berildi' : '✕ Rad etildi'}${note ? ` · ${note}` : ''}</span>`;
+  el.querySelector('.perm-save')?.remove();
+  el.querySelector('[data-a="diff"]')?.parentElement?.remove();
+  el.classList.add('resolved');
 }
 
 function resolvePermission(action: string): void {
   if (!pendingPermEl) return;
-  const { el, id } = pendingPermEl;
+  const { el, id, req } = pendingPermEl;
+  if (action === 'diff') {
+    vscode.postMessage({ type: 'openDiff', id });
+    return;
+  }
+  if (action === 'save') {
+    const box = el.querySelector<HTMLElement>('.perm-save');
+    if (box) {
+      box.hidden = !box.hidden;
+      if (!box.hidden) box.querySelector<HTMLInputElement>('.rule-input')?.select();
+    }
+    return;
+  }
   pendingPermEl = null;
-  vscode.postMessage({ type: 'permission', id, behavior: action === 'deny' ? 'deny' : 'allow', always: action === 'always' });
-  el.querySelector('.actions')!.innerHTML = `<span class="muted">${action === 'deny' ? '✕ Rad etildi' : '✓ Ruxsat berildi'}</span>`;
-  el.classList.add('resolved');
+  if (action === 'deny') {
+    vscode.postMessage({ type: 'permission', id, behavior: 'deny' });
+    markPermission(el, false);
+  } else if (action === 'save-confirm') {
+    const rule = el.querySelector<HTMLInputElement>('.rule-input')?.value.trim() ?? '';
+    const scope = (el.querySelector<HTMLSelectElement>('.rule-scope')?.value ?? 'project') as 'project' | 'user';
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', rule, persist: scope });
+    markPermission(el, true, `qoida saqlandi: ${esc(rule)} (${scope === 'project' ? 'loyiha' : 'global'})`);
+  } else if (action === 'session-rule') {
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'session-rule', rule: req.suggestedRule });
+    markPermission(el, true, `shu suhbatda: ${esc(req.suggestedRule ?? '')}`);
+  } else if (action === 'session-tool') {
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'session-tool' });
+    markPermission(el, true, `shu suhbatda barcha ${esc(req.wholeToolRule ?? req.toolName)}`);
+  } else {
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'once' });
+    markPermission(el, true);
+  }
   updateThinking();
+}
+
+/** Klaviatura: 1..N — kartadagi tugmalar tartibida. */
+function permissionByKey(n: number): boolean {
+  if (!pendingPermEl) return false;
+  const b = pendingPermEl.el.querySelectorAll<HTMLElement>('.perm-actions [data-a]')[n - 1];
+  if (!b) return false;
+  resolvePermission(b.dataset['a'] ?? 'deny');
+  return true;
 }
 
 // ---------- holat o'zgarishi ----------
@@ -352,7 +474,7 @@ function resetView(): void {
 }
 
 function loadMessages(list: ChatMessage[]): void {
-  for (const m of list) addBubble(m.role, m.content);
+  for (const m of list) addBubble(m.role, m.content, { id: m.id, context: m.context });
   hasMessages = list.length > 0;
   scrollDown(true);
 }
@@ -363,7 +485,10 @@ function send(): void {
   inputEl.value = '';
   autoGrow();
   closeMenu();
-  vscode.postMessage({ type: 'send', text });
+  const images = pendingImages;
+  pendingImages = [];
+  renderAttachments();
+  vscode.postMessage({ type: 'send', text, images, includeContext });
 }
 
 // ---------- menyu (model / rejim / slash / @) ----------
@@ -460,13 +585,31 @@ function runCommand(id: string): void {
     case 'mode':
       openModeMenu();
       break;
+    case 'permissions':
+      openPermissions();
+      break;
+    case 'attach':
+      vscode.postMessage({ type: 'pickAttachments' });
+      break;
+    case 'update':
+      hostCommand('checkUpdates');
+      break;
+    case 'versions':
+      hostCommand('installVersion');
+      break;
+    case 'settings':
+      hostCommand('onboarding');
+      break;
     case 'help':
       addSystem(
         [
           '**HB AI buyruqlari**',
           ...COMMANDS.map((c) => `- \`${c.label}\` — ${c.desc}`),
           '',
-          '- `@fayl` — faylni eslatib o‘tish',
+          '- `@fayl` — faylni eslatib o‘tish · `Ctrl/Cmd+Alt+K` — belgilangan kodni qo‘shish',
+          '- Rasm: joylashtiring (Ctrl+V), sudrab tashlang yoki 📎 tugmasi',
+          '- Xabardagi `↶` — shu joyga qaytarish (fayllar va/yoki suhbat)',
+          '- `⋯` menyusi — yangilash, versiyalar, ma’lumotlarni tozalash, o‘chirish',
           '- `Shift+Tab` — ruxsat rejimini almashtirish',
           '- `Esc` — to‘xtatish',
         ].join('\n'),
@@ -528,10 +671,33 @@ function openHistory(): void {
   vscode.postMessage({ type: 'listSessions' });
 }
 
-function closeHistory(): void {
-  appEl.classList.remove('show-history');
+type PanelName = 'history' | 'perm' | 'onboarding';
+
+function currentPanel(): PanelName | undefined {
+  return appEl.dataset['panel'] as PanelName | undefined;
+}
+
+function openPanel(name: PanelName): void {
+  closeMenu();
+  appEl.classList.add('show-panel');
+  appEl.dataset['panel'] = name;
+  historyPanel.hidden = name !== 'history';
+  permPanel.hidden = name !== 'perm';
+  onboardingEl.hidden = name !== 'onboarding';
+  emptyEl.hidden = true;
+}
+
+function closePanels(): void {
+  appEl.classList.remove('show-panel');
+  delete appEl.dataset['panel'];
   historyPanel.hidden = true;
+  permPanel.hidden = true;
+  onboardingEl.hidden = true;
   syncEmpty();
+}
+
+function closeHistory(): void {
+  if (currentPanel() === 'history') closePanels();
 }
 
 function dayLabel(ts: number): string {
@@ -631,7 +797,7 @@ historyClose.addEventListener('click', closeHistory);
 sendBtn.addEventListener('click', send);
 stopBtn.addEventListener('click', () => vscode.postMessage({ type: 'stop' }));
 newBtn.addEventListener('click', () => vscode.postMessage({ type: 'newChat' }));
-historyBtn.addEventListener('click', () => (appEl.classList.contains('show-history') ? closeHistory() : openHistory()));
+historyBtn.addEventListener('click', () => (currentPanel() === 'history' ? closePanels() : openHistory()));
 modelBtn.addEventListener('click', openModelMenu);
 modeBtn.addEventListener('click', openModeMenu);
 toBottomBtn.addEventListener('click', () => scrollDown(true));
@@ -672,6 +838,17 @@ messagesEl.addEventListener('click', (e) => {
     vscode.postMessage({ type: 'copy', text: (root && rawText.get(root)) ?? '' });
     copyMsg.textContent = '✓';
     window.setTimeout(() => (copyMsg.textContent = '⧉'), 1500);
+    return;
+  }
+  const rw = t.closest<HTMLElement>('[data-rewind]');
+  if (rw) {
+    if (!busy) vscode.postMessage({ type: 'rewind', messageId: rw.dataset['rewind'] ?? '' });
+    else addSystem('Avval joriy javobni to‘xtating (Esc).');
+    return;
+  }
+  const td = t.closest<HTMLElement>('[data-tool-diff]');
+  if (td) {
+    vscode.postMessage({ type: 'openToolDiff', toolUseId: td.dataset['toolDiff'] ?? '' });
     return;
   }
   const head = t.closest<HTMLElement>('.tool-head');
@@ -724,21 +901,261 @@ inputEl.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  const inField = (e.target as HTMLElement | null)?.closest('textarea, input') !== null;
+  const inField = e.target instanceof Element && e.target.closest('textarea, input, select') !== null;
   if (e.key === 'Escape') {
     if (menu) closeMenu();
-    else if (appEl.classList.contains('show-history')) closeHistory();
+    else if (currentPanel() && currentPanel() !== 'onboarding') closePanels();
     else if (busy) vscode.postMessage({ type: 'stop' });
     return;
   }
-  if (pendingPermEl && !inField && ['1', '2', '3'].includes(e.key)) {
-    e.preventDefault();
-    resolvePermission(e.key === '1' ? 'allow' : e.key === '2' ? 'always' : 'deny');
+  if (pendingPermEl && !inField && /^[1-9]$/.test(e.key)) {
+    if (permissionByKey(Number(e.key))) e.preventDefault();
   }
 });
 document.addEventListener('mousedown', (e) => {
   if (menu && (menu.kind === 'model' || menu.kind === 'mode') && !(e.target as HTMLElement).closest('#menu, #model, #mode')) closeMenu();
 });
+
+// ---------- ruxsatlar paneli ----------
+const AUTO_ITEMS: Array<{ key: keyof AutoApprove; label: string; desc: string }> = [
+  { key: 'edits', label: 'Fayl tahrirlari', desc: 'Loyiha ichidagi Edit/Write so‘ramasdan bajariladi (checkpoint bilan qaytarish mumkin)' },
+  { key: 'commands', label: 'Terminal buyruqlari', desc: 'Bash/PowerShell so‘ramasdan (xavfli buyruqlar baribir so‘raladi)' },
+  { key: 'web', label: 'Veb', desc: 'WebFetch / WebSearch' },
+  { key: 'mcp', label: 'MCP tool‘lari', desc: 'mcp__* tool‘lari' },
+];
+const SCOPE_INFO: Record<RuleScope, { title: string; desc: string }> = {
+  session: { title: 'Shu suhbat', desc: 'Yangi suhbatda o‘chadi' },
+  project: { title: 'Shu loyiha', desc: 'Faqat sizning kompyuteringizda, repoga tushmaydi' },
+  user: { title: 'Barcha loyihalar', desc: 'Sozlamalar: hbAi.permissions.*' },
+};
+const KIND_LABEL: Record<RuleKind, string> = { allow: 'ruxsat', ask: 'so‘rash', deny: 'taqiq' };
+
+function rulesHtml(scope: RuleScope, set: RuleSet): string {
+  const rows = (['allow', 'ask', 'deny'] as RuleKind[]).flatMap((k) =>
+    set[k].map(
+      (r) =>
+        `<div class="rule-row"><span class="rule-kind ${k}">${KIND_LABEL[k]}</span><code class="rule-text">${esc(r)}</code><button class="icon" data-remove-rule="${esc(r)}" data-kind="${k}" data-scope="${scope}" title="O‘chirish" aria-label="O‘chirish">✕</button></div>`,
+    ),
+  );
+  return `<div class="rule-group"><div class="rule-group-head"><b>${SCOPE_INFO[scope].title}</b> <span class="muted">${SCOPE_INFO[scope].desc}</span></div>${
+    rows.length ? rows.join('') : '<div class="muted rule-empty">Qoida yo‘q</div>'
+  }</div>`;
+}
+
+function renderPermissions(): void {
+  if (!permState) return;
+  const st = permState;
+  permBody.innerHTML = `
+    <div class="perm-section">
+      <div class="perm-section-title">Avtomatik ruxsat</div>
+      ${AUTO_ITEMS.map(
+        (it) =>
+          `<label class="toggle"><input type="checkbox" data-auto="${it.key}" ${st.autoApprove[it.key] ? 'checked' : ''}><span><b>${it.label}</b><br><span class="muted">${it.desc}</span></span></label>`,
+      ).join('')}
+      <div class="muted small">O‘qish (Read/Glob/Grep) loyiha ichida doim ruxsat. Loyihadan tashqari va xavfli amallar har doim so‘raladi.</div>
+    </div>
+    <div class="perm-section">
+      <div class="perm-section-title">Qoidalar</div>
+      ${rulesHtml('session', st.session)}${rulesHtml('project', st.project)}${rulesHtml('user', st.user)}
+      <div class="rule-add">
+        <select id="rule-kind" aria-label="Turi"><option value="allow">ruxsat</option><option value="ask">so‘rash</option><option value="deny">taqiq</option></select>
+        <input id="rule-text" type="text" placeholder="Bash(npm test:*)" spellcheck="false" aria-label="Qoida">
+        <select id="rule-scope" aria-label="Qayerga"><option value="project">loyiha</option><option value="user">global</option><option value="session">suhbat</option></select>
+        <button id="rule-add-btn">Qo‘shish</button>
+      </div>
+      ${st.error ? `<div class="warn">${esc(st.error)}</div>` : ''}
+      <details class="rule-help-box"><summary>Qoida yozish qo‘llanmasi</summary>
+        <ul>
+          <li><code>Bash</code> — barcha buyruqlar · <code>Bash(npm test)</code> — aynan shu · <code>Bash(npm run test:*)</code> — shu bilan boshlanadigan</li>
+          <li><code>Edit</code> — barcha tahrirlar · <code>Edit(src/**)</code> — src ichida · <code>Read(//etc/**)</code> — absolyut yo‘l</li>
+          <li><code>WebFetch(domain:github.com)</code> · <code>mcp__server__*</code></li>
+          <li>Tartib: <b>taqiq</b> &gt; <b>so‘rash</b> &gt; <b>ruxsat</b>. <code>a &amp;&amp; b</code> kabi buyruqlarda har bir qism ruxsatli bo‘lishi kerak.</li>
+        </ul>
+      </details>
+    </div>`;
+}
+
+function openPermissions(): void {
+  vscode.postMessage({ type: 'getPermissions', open: true });
+}
+
+permBody.addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  const key = t.dataset['auto'] as keyof AutoApprove | undefined;
+  if (key && permState) vscode.postMessage({ type: 'setAutoApprove', value: { ...permState.autoApprove, [key]: t.checked } });
+});
+permBody.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const rm = t.closest<HTMLElement>('[data-remove-rule]');
+  if (rm) {
+    vscode.postMessage({
+      type: 'removeRule',
+      scope: rm.dataset['scope'] as RuleScope,
+      kind: rm.dataset['kind'] as RuleKind,
+      rule: rm.dataset['removeRule'] ?? '',
+    });
+    return;
+  }
+  if (t.id === 'rule-add-btn') addRuleFromForm();
+});
+permBody.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).id === 'rule-text' && e.key === 'Enter') addRuleFromForm();
+});
+function addRuleFromForm(): void {
+  const rule = ($('rule-text') as HTMLInputElement).value.trim();
+  if (!rule) return;
+  vscode.postMessage({
+    type: 'addRule',
+    kind: ($('rule-kind') as HTMLSelectElement).value as RuleKind,
+    scope: ($('rule-scope') as HTMLSelectElement).value as RuleScope,
+    rule,
+  });
+}
+permClose.addEventListener('click', closePanels);
+permBtn.addEventListener('click', () => (currentPanel() === 'perm' ? closePanels() : openPermissions()));
+moreBtn.addEventListener('click', () => hostCommand('menu'));
+
+function hostCommand(command: HostCommand): void {
+  vscode.postMessage({ type: 'hostCommand', command });
+}
+
+// ---------- boshlang'ich sozlash (birinchi o'rnatishda) ----------
+function renderOnboarding(hasKey: boolean): void {
+  onboardingEl.innerHTML = `
+    <div class="ob">
+      <div class="empty-logo">✻</div>
+      <h1>HB AI ga xush kelibsiz</h1>
+      <p class="muted">Bir daqiqada sozlab olamiz. Keyin ham <code>⋯ → Boshlang‘ich sozlash</code> yoki <code>/settings</code> orqali o‘zgartirasiz.</p>
+      <div class="ob-step"><div class="ob-num">1</div><div class="ob-body"><b>Anthropic API kalit</b>
+        <div class="muted">Faqat sizning kompyuteringizda (VS Code SecretStorage) saqlanadi.</div>
+        <button id="ob-key" class="${hasKey ? 'secondary' : ''}">${hasKey ? '✓ Kalit kiritilgan — o‘zgartirish' : 'Kalitni kiritish'}</button></div></div>
+      <div class="ob-step"><div class="ob-num">2</div><div class="ob-body"><b>Ruxsatlar qanday bo‘lsin?</b>
+        <label class="ob-opt"><input type="radio" name="ob-profile" value="careful"><span><b>Ehtiyotkor</b> — har bir tahrir va buyruq uchun so‘raydi</span></label>
+        <label class="ob-opt"><input type="radio" name="ob-profile" value="balanced" checked><span><b>Muvozanatli (tavsiya)</b> — loyiha ichidagi tahrirlar avtomatik, buyruqlar so‘raladi</span></label>
+        <label class="ob-opt"><input type="radio" name="ob-profile" value="free"><span><b>Erkin</b> — tahrir, buyruq, veb avtomatik (xavfli buyruqlar baribir so‘raladi)</span></label>
+        <div class="muted small">Har qanday holatda checkpoint orqali o‘zgarishlarni qaytarish mumkin.</div></div></div>
+      <div class="ob-step"><div class="ob-num">3</div><div class="ob-body"><b>Qo‘shimcha</b>
+        <label class="toggle"><input type="checkbox" id="ob-updates" checked><span>Yangi versiyalarni avtomatik tekshirish (GitHub Releases)</span></label>
+        <label class="toggle"><input type="checkbox" id="ob-ctx" checked><span>Ochiq fayl va belgilangan kodni xabarga qo‘shish</span></label></div></div>
+      <button id="ob-done" class="ob-done">Boshlash</button>
+    </div>`;
+  openPanel('onboarding');
+}
+
+onboardingEl.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.id === 'ob-key') hostCommand('setApiKey');
+  if (t.id === 'ob-done') {
+    const profile = (onboardingEl.querySelector<HTMLInputElement>('input[name="ob-profile"]:checked')?.value ?? 'balanced') as PermissionProfile;
+    vscode.postMessage({
+      type: 'onboardingDone',
+      profile,
+      checkUpdates: ($('ob-updates') as HTMLInputElement).checked,
+      includeContext: ($('ob-ctx') as HTMLInputElement).checked,
+    });
+    closePanels();
+  }
+});
+
+// ---------- biriktirmalar va editor konteksti ----------
+const ALLOWED_IMG = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
+function renderAttachments(): void {
+  attachmentsEl.hidden = pendingImages.length === 0;
+  attachmentsEl.innerHTML = pendingImages
+    .map(
+      (img, i) =>
+        `<div class="att" title="${esc(img.name)}"><img src="data:${esc(img.mediaType)};base64,${img.data}" alt="${esc(img.name)}"><button class="att-x" data-att="${i}" aria-label="Olib tashlash">✕</button></div>`,
+    )
+    .join('');
+}
+
+function addImages(list: ImageAttachment[]): void {
+  for (const img of list) {
+    if (pendingImages.length >= 5) {
+      addSystem('Ko‘pi bilan 5 ta rasm biriktirish mumkin.');
+      break;
+    }
+    if (ALLOWED_IMG.includes(img.mediaType) && /^[A-Za-z0-9+/=]+$/.test(img.data)) pendingImages.push(img);
+  }
+  renderAttachments();
+}
+
+function readImageFile(file: File): void {
+  if (!ALLOWED_IMG.includes(file.type)) return;
+  if (file.size > 5 * 1024 * 1024) {
+    addSystem(`**${esc(file.name)}**: rasm 5 MB dan katta.`);
+    return;
+  }
+  const r = new FileReader();
+  r.onload = () => {
+    const url = String(r.result);
+    const data = url.slice(url.indexOf(',') + 1);
+    addImages([{ name: file.name || 'rasm.png', mediaType: file.type, data }]);
+  };
+  r.readAsDataURL(file);
+}
+
+attachmentsEl.addEventListener('click', (e) => {
+  const x = (e.target as HTMLElement).closest<HTMLElement>('[data-att]');
+  if (!x) return;
+  pendingImages.splice(Number(x.dataset['att']), 1);
+  renderAttachments();
+});
+attachBtn.addEventListener('click', () => vscode.postMessage({ type: 'pickAttachments' }));
+
+inputEl.addEventListener('paste', (e) => {
+  const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+  if (files.length === 0) return;
+  e.preventDefault();
+  files.forEach(readImageFile);
+});
+composerEl.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  composerEl.classList.add('drop');
+});
+composerEl.addEventListener('dragleave', () => composerEl.classList.remove('drop'));
+composerEl.addEventListener('drop', (e) => {
+  e.preventDefault();
+  composerEl.classList.remove('drop');
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  Array.from(dt.files)
+    .filter((f) => f.type.startsWith('image/'))
+    .forEach(readImageFile);
+  const uriList = dt.getData('text/uri-list') || dt.getData('application/vnd.code.uri-list');
+  const uris = uriList
+    .split(/\r?\n/)
+    .map((u) => u.trim())
+    .filter((u) => u && !u.startsWith('#'));
+  if (uris.length) vscode.postMessage({ type: 'dropUris', uris });
+});
+
+function renderCtx(): void {
+  ctxBtn.hidden = !ctxLabel;
+  ctxBtn.textContent = ctxLabel ? `📄 ${ctxLabel}` : '';
+  ctxBtn.classList.toggle('off', !includeContext);
+  ctxBtn.title = includeContext
+    ? 'Ochiq fayl / belgilangan kod xabarga qo‘shiladi — bosib o‘chirish'
+    : 'Editor konteksti o‘chirilgan — bosib yoqish';
+}
+ctxBtn.addEventListener('click', () => {
+  includeContext = !includeContext;
+  renderCtx();
+  vscode.postMessage({ type: 'setIncludeContext', value: includeContext });
+});
+
+function insertAtCaret(text: string): void {
+  const start = inputEl.selectionStart ?? inputEl.value.length;
+  const end = inputEl.selectionEnd ?? start;
+  const before = inputEl.value.slice(0, start);
+  const sep = before && !/\s$/.test(before) ? ' ' : '';
+  inputEl.value = before + sep + text + inputEl.value.slice(end);
+  const pos = (before + sep + text).length;
+  inputEl.setSelectionRange(pos, pos);
+  autoGrow();
+  inputEl.focus();
+}
 
 // ---------- host xabarlari ----------
 function showNotice(hasKey: boolean): void {
@@ -762,8 +1179,57 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       renderChips();
       titleEl.textContent = msg.title;
       loadMessages(msg.messages);
+      hasKeyNow = msg.hasKey;
       showNotice(msg.hasKey);
+      includeContext = msg.includeContext;
+      renderCtx();
       setBusy(msg.busy);
+      if (!msg.onboarded) renderOnboarding(msg.hasKey);
+      else if (currentPanel() === 'onboarding') closePanels();
+      break;
+    case 'onboarding':
+      renderOnboarding(msg.hasKey);
+      break;
+    case 'key_status': {
+      hasKeyNow = msg.hasKey;
+      showNotice(msg.hasKey);
+      const b = document.getElementById('ob-key');
+      if (b && msg.hasKey) {
+        b.textContent = '✓ Kalit kiritilgan — o‘zgartirish';
+        b.className = 'secondary';
+      }
+      break;
+    }
+    case 'permissions_state':
+      permState = msg.state;
+      renderPermissions();
+      if (msg.open) openPanel('perm');
+      break;
+    case 'permission_resolved':
+      if (pendingPermEl && pendingPermEl.id === msg.id) {
+        const { el } = pendingPermEl;
+        pendingPermEl = null;
+        markPermission(el, msg.behavior === 'allow', 'diff oynasida');
+        updateThinking();
+      }
+      break;
+    case 'editor_context':
+      ctxLabel = msg.label;
+      renderCtx();
+      break;
+    case 'attachments':
+      addImages(msg.images);
+      break;
+    case 'insert_text':
+      insertAtCaret(msg.text);
+      break;
+    case 'set_input':
+      inputEl.value = msg.text;
+      autoGrow();
+      inputEl.focus();
+      break;
+    case 'notice':
+      addSystem(msg.text);
       break;
     case 'reset':
       resetView();
@@ -783,9 +1249,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       renderHistory();
       if (awaitingList || msg.open) {
         // foydalanuvchi so'ragan (tugma/slash) yoki host buyrug'i (hbAi.history)
-        appEl.classList.add('show-history');
-        historyPanel.hidden = false;
-        emptyEl.hidden = true;
+        openPanel('history');
         historySearch.focus();
       }
       awaitingList = false;
@@ -811,7 +1275,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     case 'user_message':
       currentGroup = null;
       endStreaming();
-      addBubble('user', msg.message.content);
+      addBubble('user', msg.message.content, { id: msg.message.id, context: msg.message.context });
       hasMessages = true;
       scrollDown(true);
       break;

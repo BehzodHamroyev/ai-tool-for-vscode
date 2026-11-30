@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CanUseTool, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallbackMatcher, HookEvent, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk';
 
 /** Faqat xavfsiz rejimlar; bypassPermissions ataylab yo'q. */
 export type SafePermissionMode = 'default' | 'acceptEdits' | 'plan';
@@ -10,6 +10,9 @@ export interface AgentRunConfig {
   cwd: string;
   model?: string;
   resumeSessionId?: string | null;
+  /** Suhbatni shu xabar UUID'igacha qaytarib davom ettirish (rewind). */
+  resumeSessionAt?: string | null;
+  hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
   abortController: AbortController;
   canUseTool: CanUseTool;
   mcpServers?: Record<string, McpServerConfig>;
@@ -96,6 +99,11 @@ export function buildAgentOptions(config: AgentRunConfig): Options {
 
   if (config.resumeSessionId) {
     options.resume = config.resumeSessionId;
+    if (config.resumeSessionAt) options.resumeSessionAt = config.resumeSessionAt;
+  }
+
+  if (config.hooks) {
+    options.hooks = config.hooks;
   }
 
   if (config.mcpServers && Object.keys(config.mcpServers).length > 0) {

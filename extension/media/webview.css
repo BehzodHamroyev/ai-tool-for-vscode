@@ -48,7 +48,8 @@ button.suggestion { text-align: left; padding: 9px 12px; border-radius: var(--ra
 button.suggestion:hover { border-color: var(--accent); background: var(--vscode-input-background); }
 
 /* ---------- Tarix paneli ---------- */
-.show-history .main-wrap { display: none; }
+.show-panel .main-wrap, .show-panel footer { display: none; }
+.panel-title { font-weight: 600; align-self: center; }
 .panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .panel-head { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .panel-head input { flex: 1; min-width: 0; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; outline: none; }
@@ -81,6 +82,11 @@ main { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direct
 .msg-copy { position: absolute; top: -4px; right: 0; opacity: 0; font-size: 0.85em; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); border: 1px solid var(--border); color: var(--vscode-foreground); }
 .msg:hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
 .msg-copy:hover { background: var(--hover); }
+.msg-rewind { position: absolute; top: -4px; right: 30px; opacity: 0; font-size: 0.95em; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); border: 1px solid var(--border); color: var(--vscode-foreground); }
+.msg:hover .msg-rewind, .msg-rewind:focus-visible { opacity: 1; }
+.msg-rewind:hover { background: var(--hover); }
+.msg-ctx { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.ctx-chip { font-size: 0.8em; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--vscode-descriptionForeground); }
 .msg.streaming .md > :last-child::after, .msg.streaming .md:empty::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; margin-left: 1px; }
 @keyframes blink { 50% { opacity: 0; } }
 
@@ -195,3 +201,62 @@ button.chip:hover { background: var(--hover); color: var(--vscode-foreground); }
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background); border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .logo-spin, .spinner, .msg.streaming .md > :last-child::after { animation: none; } }
+
+/* ---------- link tugma ---------- */
+button.link-btn { padding: 0; background: transparent; color: var(--vscode-textLink-foreground); font-size: 0.95em; }
+button.link-btn:hover { background: transparent; text-decoration: underline; }
+.small { font-size: 0.85em; }
+
+/* ---------- ruxsat kartasi ---------- */
+.perm-actions button { font-size: 0.92em; }
+.perm-actions button code { font-size: 0.9em; background: rgba(0, 0, 0, 0.15); }
+.perm-save { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.perm-save .rule-input { flex: 1 1 180px; min-width: 0; }
+.rule-help { flex-basis: 100%; font-size: 0.85em; }
+input[type='text'].rule-input, #rule-text, select { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; outline: none; }
+input[type='text'].rule-input:focus, #rule-text:focus, select:focus { border-color: var(--accent); }
+
+/* ---------- ruxsatlar paneli ---------- */
+.perm-body { flex: 1; overflow-y: auto; padding: 8px 12px 16px; }
+.perm-section { margin-bottom: 16px; }
+.perm-section-title { font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.4px; color: var(--vscode-descriptionForeground); margin: 8px 0 6px; }
+.toggle { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.toggle input { margin-top: 3px; accent-color: var(--accent); }
+.rule-group { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.rule-group-head { margin-bottom: 4px; }
+.rule-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.rule-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rule-kind { font-size: 0.75em; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); flex-shrink: 0; }
+.rule-kind.allow { color: var(--vscode-charts-green); border-color: var(--vscode-charts-green); }
+.rule-kind.ask { color: var(--vscode-charts-yellow); border-color: var(--vscode-charts-yellow); }
+.rule-kind.deny { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
+.rule-empty { font-size: 0.9em; padding: 2px 0; }
+.rule-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.rule-add #rule-text { flex: 1 1 160px; min-width: 0; }
+.rule-help-box { margin-top: 10px; font-size: 0.9em; }
+.rule-help-box ul { padding-left: 18px; margin: 6px 0; }
+.rule-help-box li { margin: 3px 0; }
+
+/* ---------- onboarding ---------- */
+.onboarding { overflow-y: auto; }
+.ob { max-width: 420px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-direction: column; gap: 12px; }
+.ob h1 { margin: 0; font-size: 1.4em; text-align: center; }
+.ob > p, .ob > .empty-logo { text-align: center; margin: 0; }
+.ob-step { display: flex; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.ob-num { width: 22px; height: 22px; border-radius: 50%; background: var(--accent-btn); color: var(--accent-fg); display: flex; align-items: center; justify-content: center; font-size: 0.85em; flex-shrink: 0; }
+.ob-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ob-body button { align-self: flex-start; }
+.ob-opt { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.ob-opt input { margin-top: 3px; accent-color: var(--accent); }
+.ob-done { align-self: stretch; padding: 8px; font-weight: 600; }
+
+/* ---------- biriktirmalar va kontekst ---------- */
+.attachments { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.att { position: relative; width: 52px; height: 52px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+.att img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.att-x { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; padding: 0; font-size: 10px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.att-x:hover { background: rgba(0, 0, 0, 0.8); }
+.composer.drop { border-color: var(--accent); border-style: dashed; }
+button.chip.ctx { max-width: 45%; }
+button.chip.ctx.off { text-decoration: line-through; opacity: 0.6; }
+#attach { flex-shrink: 0; }

@@ -1,9 +1,9 @@
-import { query, type McpServerConfig, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type HookCallbackMatcher, type HookEvent, type McpServerConfig, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { NormalizedAgentEvent, PendingPermissionRequest, PermissionDecision } from '../app/types.js';
 import { mapAgentError } from '../utils/errors.js';
 import { SdkEventNormalizer } from './events.js';
 import { buildAgentOptions, type SafePermissionMode } from './options.js';
-import { PermissionManager } from './permissions.js';
+import { PermissionManager, type PolicySource } from './permissions.js';
 import { AgentSessionController } from './session.js';
 
 export type QueryFactory = typeof query;
@@ -14,6 +14,12 @@ export interface RunTurnParams {
   model: string;
   permissionMode?: SafePermissionMode;
   resumeSdkSessionId?: string | null;
+  /** Rewind: suhbatni shu (assistant) xabar UUID'igacha qisqartirib davom ettirish. */
+  resumeSessionAt?: string | null;
+  /** Prompt bilan birga yuboriladigan rasmlar (base64, data: prefiksisiz). */
+  images?: Array<{ mediaType: string; data: string }>;
+  /** Fayl o'zgartiruvchi tool ishga tushishidan OLDIN chaqiriladi (checkpoint uchun). */
+  onBeforeFileChange?: (toolName: string, input: Record<string, unknown>, toolUseId: string) => void;
   mcpServers?: Record<string, McpServerConfig>;
   /** Overrides process.env.ANTHROPIC_API_KEY (used by the VS Code extension's SecretStorage). */
   apiKey?: string;
@@ -31,9 +37,9 @@ export class BehzodAgentClient {
   readonly sessionController: AgentSessionController;
   private readonly normalizer: SdkEventNormalizer;
 
-  constructor(cwd: string, queryFn: QueryFactory = query) {
+  constructor(cwd: string, queryFn: QueryFactory = query, policy?: PolicySource) {
     this.queryFn = queryFn;
-    this.permissions = new PermissionManager(cwd);
+    this.permissions = new PermissionManager(cwd, policy);
     this.sessionController = new AgentSessionController();
     this.normalizer = new SdkEventNormalizer();
   }
@@ -60,11 +66,37 @@ export class BehzodAgentClient {
 
     const abortController = new AbortController();
     const canUseTool = this.permissions.createCanUseToolHandler(params.onPermissionRequest);
+    let hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>> | undefined;
+    if (params.onBeforeFileChange) {
+      const cb = params.onBeforeFileChange;
+      hooks = {
+        PreToolUse: [
+          {
+            matcher: 'Edit|Write|MultiEdit|NotebookEdit',
+            hooks: [
+              async (input) => {
+                if (input.hook_event_name === 'PreToolUse') {
+                  try {
+                    cb(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, input.tool_use_id);
+                  } catch {
+                    /* checkpoint xatosi tool'ni to'xtatmasligi kerak */
+                  }
+                }
+                return { continue: true };
+              },
+            ],
+          },
+        ],
+      };
+    }
+
     const options = buildAgentOptions({
       cwd: params.cwd,
       model: params.model,
       permissionMode: params.permissionMode,
       resumeSessionId: params.resumeSdkSessionId,
+      resumeSessionAt: params.resumeSessionAt,
+      hooks,
       abortController,
       canUseTool,
       mcpServers: params.mcpServers,
@@ -73,8 +105,30 @@ export class BehzodAgentClient {
 
     this.normalizer.reset();
 
+    const images = params.images ?? [];
+    let prompt: string | AsyncIterable<SDKUserMessage> = params.prompt;
+    if (images.length > 0) {
+      const message: SDKUserMessage = {
+        type: 'user',
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: [
+            ...images.map((img) => ({
+              type: 'image' as const,
+              source: { type: 'base64' as const, media_type: img.mediaType as 'image/png', data: img.data },
+            })),
+            { type: 'text' as const, text: params.prompt },
+          ],
+        },
+      };
+      prompt = (async function* () {
+        yield message;
+      })();
+    }
+
     const q = this.queryFn({
-      prompt: params.prompt,
+      prompt,
       options,
     });
 

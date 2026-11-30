@@ -1,8 +1,15 @@
-import type { ChatMessage, NormalizedAgentEvent, PendingPermissionRequest } from '../../src/app/types.js';
+import type { ChatMessage, NormalizedAgentEvent, PendingPermissionRequest, PermissionScope } from '../../src/app/types.js';
+import type { AutoApprove } from '../../src/agent/permissions.js';
+import type { RuleKind, RuleSet } from '../../src/agent/rules.js';
 
-export type SerializablePermission = Omit<PendingPermissionRequest, 'resolve'>;
+export type SerializablePermission = Omit<PendingPermissionRequest, 'resolve' | 'rawInput'> & {
+  /** Editor diff oynasida ko'rsatish mumkinmi (Edit/Write). */
+  diffAvailable?: boolean;
+};
 
 export type PermissionModeId = 'default' | 'acceptEdits' | 'plan';
+export type RuleScope = 'session' | 'project' | 'user';
+export type PermissionProfile = 'careful' | 'balanced' | 'free';
 
 export interface ModelOption {
   id: string;
@@ -23,7 +30,35 @@ export interface SessionMeta {
 
 export interface StoredSession extends SessionMeta {
   messages: ChatMessage[];
+  /** Rewind'dan keyin: keyingi turn SDK suhbatini shu UUID'gacha qisqartirib davom ettiradi. */
+  resumeAt?: string | null;
 }
+
+/** Composer'ga biriktirilgan rasm (base64, data: prefiksisiz). */
+export interface ImageAttachment {
+  name: string;
+  mediaType: string;
+  data: string;
+}
+
+export interface PermissionsState {
+  autoApprove: AutoApprove;
+  session: RuleSet;
+  project: RuleSet;
+  user: RuleSet;
+  error?: string;
+}
+
+export type HostCommand =
+  | 'checkUpdates'
+  | 'installVersion'
+  | 'openReleases'
+  | 'uninstall'
+  | 'clearData'
+  | 'onboarding'
+  | 'menu'
+  | 'setApiKey'
+  | 'openSettings';
 
 /** Host -> webview */
 export type HostMessage =
@@ -37,9 +72,13 @@ export type HostMessage =
       cwd: string;
       hasKey: boolean;
       busy: boolean;
+      onboarded: boolean;
+      includeContext: boolean;
+      version: string;
     }
   | { type: 'event'; event: Exclude<NormalizedAgentEvent, { type: 'permission_requested' }> }
   | { type: 'permission'; request: SerializablePermission }
+  | { type: 'permission_resolved'; id: string; behavior: 'allow' | 'deny' }
   | { type: 'user_message'; message: ChatMessage }
   | { type: 'busy'; busy: boolean }
   | { type: 'reset' }
@@ -48,16 +87,34 @@ export type HostMessage =
   | { type: 'session_loaded'; title: string; messages: ChatMessage[] }
   | { type: 'model_changed'; model: string; models: ModelOption[] }
   | { type: 'mode_changed'; mode: PermissionModeId }
-  | { type: 'files'; query: string; files: string[] };
+  | { type: 'files'; query: string; files: string[] }
+  | { type: 'permissions_state'; state: PermissionsState; open?: boolean }
+  | { type: 'editor_context'; label: string | null }
+  | { type: 'attachments'; images: ImageAttachment[] }
+  | { type: 'insert_text'; text: string }
+  | { type: 'set_input'; text: string }
+  | { type: 'onboarding'; hasKey: boolean }
+  | { type: 'key_status'; hasKey: boolean }
+  | { type: 'notice'; text: string };
 
 /** Webview -> host */
 export type WebviewMessage =
   | { type: 'ready' }
-  | { type: 'send'; text: string }
+  | { type: 'send'; text: string; images?: ImageAttachment[]; includeContext?: boolean }
   | { type: 'stop' }
   | { type: 'newChat' }
   | { type: 'setApiKey' }
-  | { type: 'permission'; id: string; behavior: 'allow' | 'deny'; always?: boolean }
+  | {
+      type: 'permission';
+      id: string;
+      behavior: 'allow' | 'deny';
+      scope?: PermissionScope;
+      rule?: string;
+      /** Qoidani doimiy saqlash (loyiha yoki global). */
+      persist?: 'project' | 'user';
+      /** Eski moslik. */
+      always?: boolean;
+    }
   | { type: 'listSessions' }
   | { type: 'openSession'; id: string }
   | { type: 'deleteSession'; id: string }
@@ -67,4 +124,16 @@ export type WebviewMessage =
   | { type: 'searchFiles'; query: string }
   | { type: 'openLink'; url: string }
   | { type: 'openFile'; path: string }
-  | { type: 'copy'; text: string };
+  | { type: 'copy'; text: string }
+  | { type: 'openDiff'; id: string }
+  | { type: 'openToolDiff'; toolUseId: string }
+  | { type: 'rewind'; messageId: string }
+  | { type: 'getPermissions'; open?: boolean }
+  | { type: 'setAutoApprove'; value: AutoApprove }
+  | { type: 'addRule'; scope: RuleScope; kind: RuleKind; rule: string }
+  | { type: 'removeRule'; scope: RuleScope; kind: RuleKind; rule: string }
+  | { type: 'pickAttachments' }
+  | { type: 'dropUris'; uris: string[] }
+  | { type: 'setIncludeContext'; value: boolean }
+  | { type: 'onboardingDone'; profile: PermissionProfile; checkUpdates: boolean; includeContext: boolean }
+  | { type: 'hostCommand'; command: HostCommand };

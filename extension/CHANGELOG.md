@@ -1,6 +1,21 @@
 # Changelog
 
+## 0.3.0
+- **Ruxsatlar qayta-qayta so‘ralmaydi:** ruxsat kartasida *Ruxsat*, *Shu suhbatda (shu buyruq/fayl)*, *Shu suhbatda butun tool*, *Qoida qilib saqlash* (loyiha yoki global). Oldin Bash/Edit/Write uchun “Doim ruxsat” ishlamas edi — tuzatildi.
+- **Ruxsat qoidalari** (Claude Code uslubida): `Bash(npm test:*)`, `Edit(src/**)`, `WebFetch(domain:…)`, `mcp__*`; deny > ask > allow; murakkab buyruqlarda har bir qism tekshiriladi.
+- **Ruxsatlar paneli** (🛡, `/permissions`): avtomatik ruxsat toifalari va qoidalarni boshqarish.
+- **Boshlang‘ich sozlash:** birinchi ochilganda API kalit, ruxsat profili (Ehtiyotkor / Muvozanatli / Erkin), yangilanish sozlamalari.
+- **Checkpoint / qaytarish:** har bir xabardagi `↶` — fayllar va/yoki suhbatni shu nuqtaga qaytarish.
+- **Editor diff:** taklif qilingan tahrir VS Code diff oynasida, ✓ / ✕ bilan qabul/rad; bajarilgan tahrirlar uchun ham diff.
+- **Rasm biriktirish** (joylashtirish, sudrab tashlash, 📎), fayllarni sudrab `@fayl` qilish.
+- **Editor konteksti:** ochiq fayl / belgilangan kod chipi; `Ctrl/Cmd+Alt+K` — belgilangan kodni qo‘shish; `Ctrl/Cmd+Esc` — HB AI’ni ochish.
+- **Yangilash:** GitHub Releases’dan avtomatik tekshirish, bir tugma bilan o‘rnatish (SHA256 tekshiruvi), istalgan versiyani tanlab o‘rnatish.
+- **Uninstall** va **ma’lumotlarni tozalash** (`⋯` menyusi va view sarlavhasi menyusi).
+- Xavfli buyruqlar ro‘yxati aniqlashtirildi (`npm run format` endi “xavfli” emas; `git push --force`, `git reset --hard` qo‘shildi).
+- Release’larda `SHA256SUMS.txt`; ixtiyoriy Marketplace / Open VSX’ga chiqarish.
+
 ## 0.2.1
+- **Xavfsizlik:** build vaqtida umumiy API kalitni kodga joylash imkoniyati olib tashlandi; agent buyruqlariga begona maxfiy muhit o‘zgaruvchilari berilmaydi; telemetriya o‘chirildi; suhbat tarixida kalitlar yashiriladi; webview faqat loyiha ichidagi fayllarni ochadi; ishonchsiz papkalarda ishlamaydi.
 - Tugma ranglari kontrasti oshirildi (oq matn to‘qroq aksent fonda, AA talabiga mos).
 - Xabarni nusxalash tugmasi hoverda endi to‘q sariq bo‘lib qolmaydi.
 - `kbd` belgilari (1/2/3) och mavzuda ham ko‘rinadi.

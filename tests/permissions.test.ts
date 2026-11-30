@@ -26,7 +26,9 @@ describe('PermissionManager', () => {
     expect(pm.evaluatePolicy('Edit', { file_path: 'src/foo.ts' }).autoAllow).toBe(false);
     const bash = pm.evaluatePolicy('Bash', { command: 'npm test' });
     expect(bash.autoAllow).toBe(false);
-    expect(bash.canAlwaysAllow).toBe(false);
+    // Endi Bash uchun ham "doim ruxsat" (sessiya/qoida) mumkin; xavfli buyruqlar baribir so'raladi.
+    expect(bash.canAlwaysAllow).toBe(true);
+    expect(pm.evaluatePolicy('Bash', { command: 'rm -rf x' }).canAlwaysAllow).toBe(false);
   });
 
   it('detects high-risk shell commands', () => {

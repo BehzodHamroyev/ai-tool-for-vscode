@@ -2,7 +2,7 @@
 
 Windows + PowerShell + VS Code muhiti uchun `@anthropic-ai/claude-agent-sdk` va `Ink` (React) asosida qurilgan interaktiv terminal coding agent.
 
-> **VS Code kengaytmasi (HB AI):** tayyor `.vsix` fayllar (Windows / macOS / Linux) — [Releases](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/latest) sahifasida. O‘rnatish: [extension/README.md](extension/README.md).
+> **VS Code kengaytmasi (HB AI):** tayyor `.vsix` fayllar (Windows / macOS / Linux) — [Releases](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/latest) sahifasida. O‘rnatish, yangilash, versiyalar va o‘chirish: **[INSTALL.md](INSTALL.md)**.
 
 ## Imkoniyatlar
 

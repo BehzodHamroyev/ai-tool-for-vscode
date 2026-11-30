@@ -103,10 +103,62 @@ jobs:
           path: dist-vsix
           pattern: vsix-*
           merge-multiple: true
+      - name: SHA256 nazorat summalari
+        working-directory: dist-vsix
+        run: sha256sum *.vsix > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Release izohini tayyorlash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          {
+            awk -v v="$V" '$0 ~ "^## "v"$"{f=1;next} /^## /{f=0} f' extension/CHANGELOG.md
+            echo
+            echo "### Qaysi faylni yuklash kerak?"
+            echo
+            echo "| Tizim | Fayl |"
+            echo "|---|---|"
+            echo "| Windows (64-bit) | \`hb-ai-win32-x64-$V.vsix\` |"
+            echo "| macOS — Apple Silicon (M1–M4) | \`hb-ai-darwin-arm64-$V.vsix\` |"
+            echo "| macOS — Intel | \`hb-ai-darwin-x64-$V.vsix\` |"
+            echo "| Linux (64-bit) | \`hb-ai-linux-x64-$V.vsix\` |"
+            echo
+            echo "O‘rnatish: VS Code → \`Ctrl/Cmd+Shift+P\` → **Extensions: Install from VSIX…**. Batafsil: [INSTALL.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/INSTALL.md)"
+            echo
+            echo "Fayl butunligini tekshirish: \`SHA256SUMS.txt\`"
+          } > release-notes.md
+
       - name: GitHub Release yaratish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist-vsix/*.vsix \
-            --title "HB AI $GITHUB_REF_NAME" \
-            --notes-file <(awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## "v"$"{f=1;next} /^## /{f=0} f' extension/CHANGELOG.md)
+          PRE=""
+          case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist-vsix/*.vsix dist-vsix/SHA256SUMS.txt \
+            --title "HB AI $GITHUB_REF_NAME" $PRE --notes-file release-notes.md
+
+  # Ixtiyoriy: repo Settings → Secrets'da VSCE_PAT / OVSX_PAT bo'lsa, Marketplace va Open VSX'ga ham chiqadi.
+  # Shunda foydalanuvchilarda VS Code'ning o'zidagi Install / Update / "Install Another Version" ham ishlaydi.
+  marketplace:
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-vsix
+          pattern: vsix-*
+          merge-multiple: true
+      - name: VS Code Marketplace
+        if: env.VSCE_PAT != ''
+        run: npx --yes @vscode/vsce publish --packagePath dist-vsix/*.vsix -p "$VSCE_PAT"
+      - name: Open VSX (Cursor, Windsurf, VSCodium)
+        if: env.OVSX_PAT != ''
+        run: |
+          for f in dist-vsix/*.vsix; do
+            npx --yes ovsx publish "$f" -p "$OVSX_PAT"
+          done
