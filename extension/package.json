@@ -2,7 +2,7 @@
   "name": "hb-ai",
   "displayName": "HB AI",
   "description": "HB AI — VS Code ichidagi coding agent (Claude Agent SDK asosida)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "behzod",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {

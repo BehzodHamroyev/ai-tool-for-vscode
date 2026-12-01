@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.3.0
+## 0.3.1
 - **Model, effort va fast mode tanlash** (Claude Code kabi): composer’dagi model chipi (`Opus · xhigh ⚡`) — model, effort darajasi (`auto` / `low` / `medium` / `high` / `xhigh` / `max`), ⚡ fast mode va 💭 fikrlashni ko‘rsatish. Model ro‘yxati va har bir model qo‘llab-quvvatlaydigan effort darajalari SDK’dan (`supportedModels()`) olinadi.
 - **Fikrlash bloki:** model o‘ylash jarayonining qisqacha xulosasi chatda yig‘iladigan blok sifatida.
+- **Klaviatura bilan ruxsat:** `Enter` — tanlanganni tasdiqlash (sukut bo‘yicha “Ruxsat”), `↑`/`↓` — tanlash, `1`–`5` — raqam bilan, `Esc` — rad etish.
+- `0.3.0` ni `.vsix` orqali qo‘lda o‘rnatganlar uchun: bu versiya avtomatik yangilanish orqali ham keladi.
+
+## 0.3.0
 - **Ruxsatlar qayta-qayta so‘ralmaydi:** ruxsat kartasida *Ruxsat*, *Shu suhbatda (shu buyruq/fayl)*, *Shu suhbatda butun tool*, *Qoida qilib saqlash* (loyiha yoki global). Oldin Bash/Edit/Write uchun “Doim ruxsat” ishlamas edi — tuzatildi.
 - **Ruxsat qoidalari** (Claude Code uslubida): `Bash(npm test:*)`, `Edit(src/**)`, `WebFetch(domain:…)`, `mcp__*`; deny > ask > allow; murakkab buyruqlarda har bir qism tekshiriladi.
-- **Klaviatura bilan ruxsat:** `Enter` — tanlanganni tasdiqlash (sukut bo‘yicha “Ruxsat”), `↑`/`↓` — tanlash, `1`–`5` — raqam bilan, `Esc` — rad etish.
 - **Ruxsatlar paneli** (🛡, `/permissions`): avtomatik ruxsat toifalari va qoidalarni boshqarish.
 - **Boshlang‘ich sozlash:** birinchi ochilganda API kalit, ruxsat profili (Ehtiyotkor / Muvozanatli / Erkin), yangilanish sozlamalari.
 - **Checkpoint / qaytarish:** har bir xabardagi `↶` — fayllar va/yoki suhbatni shu nuqtaga qaytarish.

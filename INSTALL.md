@@ -54,7 +54,7 @@ Release sahifasidagi **Assets** bo‘limidan **o‘z tizimingizga mos bitta** `.
 
 **C usul — terminal:**
 ```bash
-code --install-extension hb-ai-win32-x64-0.3.0.vsix
+code --install-extension hb-ai-win32-x64-0.3.1.vsix
 ```
 
 O‘rnatilgach chap paneldagi **✻ HB AI** ikonkasini bosing.
@@ -62,9 +62,9 @@ O‘rnatilgach chap paneldagi **✻ HB AI** ikonkasini bosing.
 **Fayl butunligini tekshirish (ixtiyoriy):** Release’dagi `SHA256SUMS.txt` bilan solishtiring:
 ```bash
 # Windows (PowerShell)
-Get-FileHash .\hb-ai-win32-x64-0.3.0.vsix -Algorithm SHA256
+Get-FileHash .\hb-ai-win32-x64-0.3.1.vsix -Algorithm SHA256
 # macOS / Linux
-shasum -a 256 hb-ai-darwin-arm64-0.3.0.vsix
+shasum -a 256 hb-ai-darwin-arm64-0.3.1.vsix
 ```
 
 ## 4. Birinchi ishga tushirish
@@ -106,7 +106,8 @@ To‘liq va doim yangi ro‘yxat: **[GitHub Releases](https://github.com/BehzodH
 
 | Versiya | Asosiy o‘zgarishlar | Yuklab olish |
 |---|---|---|
-| **0.3.0** | Ruxsat qoidalari va “Shu suhbatda” tugmalari, checkpoint/qaytarish, editor diff (✓/✕), rasm biriktirish, editor konteksti, yangilash va versiya tanlash, Uninstall, boshlang‘ich sozlash | [v0.3.0](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.0) |
+| **0.3.1** | Model, effort (fikrlash chuqurligi) va fast mode tanlash, fikrlash bloki, ruxsatni `Enter` bilan tasdiqlash | [v0.3.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.1) |
+| 0.3.0 | Ruxsat qoidalari va “Shu suhbatda” tugmalari, checkpoint/qaytarish, editor diff (✓/✕), rasm biriktirish, editor konteksti, yangilash va versiya tanlash, Uninstall, boshlang‘ich sozlash | [v0.3.0](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.0) |
 | 0.2.1 | Xavfsizlik tuzatishlari, tugmalar kontrasti | [v0.2.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.2.1) |
 | 0.2.0 | Claude Code uslubidagi interfeys, suhbatlar tarixi, model/rejim tanlash | — |
 | 0.1.0 | Birinchi versiya | — |
