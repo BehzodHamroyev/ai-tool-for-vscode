@@ -1,6 +1,8 @@
 import type { CanUseTool, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import type { PendingPermissionRequest, PermissionDecision } from '../app/types.js';
 import { summarizeToolInput } from '../utils/format.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { validatePathWithinRoot } from '../utils/paths.js';
 import { redactObject } from '../utils/redact.js';
 import {
@@ -72,6 +74,28 @@ export const NO_AUTO_APPROVE: AutoApprove = { edits: false, commands: false, web
 export interface PolicySource {
   rules(): RuleSet;
   autoApprove(): AutoApprove;
+  /** Loyiha ichidagidek ishlaydigan qo'shimcha papkalar (absolyut yo'llar). */
+  additionalDirectories?(): string[];
+  /** "Hammasiga ruxsat" rejimi yoqilganmi (doimiy sozlama). */
+  allowAll?(): boolean;
+}
+
+/**
+ * Loyihadan tashqaridagi fayl uchun qo'shishni taklif qilinadigan papka:
+ * fayldan yuqoriga qarab birinchi git ildizi (.git papka yoki worktree'dagi .git fayl),
+ * topilmasa faylning o'z papkasi.
+ */
+export function suggestDirectoryFor(target: string): string {
+  const abs = path.resolve(target);
+  let dir = fs.existsSync(abs) && fs.statSync(abs).isDirectory() ? abs : path.dirname(abs);
+  const start = dir;
+  for (let i = 0; i < 30; i++) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return start;
 }
 
 export interface PolicyResult {
@@ -84,11 +108,15 @@ export interface PolicyResult {
   highRiskReason?: string;
   canAlwaysAllow: boolean;
   suggestedRule?: string;
+  suggestedDirectory?: string;
+  canAllowAll?: boolean;
 }
 
 export class PermissionManager {
   /** Shu suhbat davomidagi qoidalar ("Shu suhbatda ruxsat" tugmalari). */
   private sessionRules: RuleSet = emptyRules();
+  /** "Shu suhbatda hammasiga ruxsat" bosilgan. */
+  private sessionAllowAll = false;
   private projectRoot: string;
   private source?: PolicySource;
 
@@ -132,13 +160,29 @@ export class PermissionManager {
 
   resetSessionAllowances(): void {
     this.sessionRules = emptyRules();
+    this.sessionAllowAll = false;
+  }
+
+  setSessionAllowAll(value: boolean): void {
+    this.sessionAllowAll = value;
+  }
+
+  getSessionAllowAll(): boolean {
+    return this.sessionAllowAll;
+  }
+
+  /** Yo'l loyiha ildizi yoki qo'shimcha papkalardan birining ichidami. */
+  isAllowedPath(target: string): boolean {
+    if (validatePathWithinRoot(target, this.projectRoot).insideRoot) return true;
+    const abs = path.resolve(this.projectRoot, target);
+    return (this.source?.additionalDirectories?.() ?? []).some((d) => validatePathWithinRoot(abs, d).insideRoot);
   }
 
   /** Tool chaqiruvini avtomatik ruxsat/rad etish yoki foydalanuvchidan so'rash kerakligini aniqlaydi. */
   evaluatePolicy(toolName: string, input: Record<string, unknown>, blockedPath?: string): PolicyResult {
     const targetPath = blockedPath ?? extractTargetPath(input);
-    let outsideRoot = Boolean(blockedPath);
-    if (targetPath && !validatePathWithinRoot(targetPath, this.projectRoot).insideRoot) outsideRoot = true;
+    const outsideRoot = targetPath ? !this.isAllowedPath(targetPath) : false;
+    const allowAll = this.sessionAllowAll || this.source?.allowAll?.() === true;
 
     let highRiskCommand = false;
     let highRiskReason: string | undefined;
@@ -151,15 +195,31 @@ export class PermissionManager {
     const suggestedRule = suggestRule(toolName, input, this.projectRoot);
     const rules = mergeRules(this.sessionRules, this.source?.rules());
     const match = evaluateRules(rules, toolName, input, this.projectRoot);
-    const base = { outsideRoot, highRiskCommand, highRiskReason, suggestedRule };
+    const base = {
+      outsideRoot,
+      highRiskCommand,
+      highRiskReason,
+      suggestedRule,
+      suggestedDirectory: outsideRoot && targetPath ? suggestDirectoryFor(path.resolve(this.projectRoot, targetPath)) : undefined,
+      canAllowAll: !highRiskCommand,
+    };
 
     // 1) deny qoidalari har doim ustun
     if (match?.decision === 'deny') {
       return { ...base, autoAllow: false, autoDeny: true, reason: match.rule, canAlwaysAllow: false };
     }
-    // 2) loyihadan tashqari yoki xavfli buyruq — qoidalar ham ochmaydi, doim so'raladi
-    if (outsideRoot || highRiskCommand) {
+    // 2) xavfli buyruq — hech narsa ochmaydi, doim so'raladi
+    if (highRiskCommand) {
       return { ...base, autoAllow: false, canAlwaysAllow: false };
+    }
+    // 3) loyihadan (va qo'shimcha papkalardan) tashqari: "hammasiga ruxsat"da faqat o'qish ochiladi
+    if (outsideRoot) {
+      if (allowAll && LOW_RISK_READ_TOOLS.has(toolName)) return { ...base, autoAllow: true, reason: 'allow-all', canAlwaysAllow: false };
+      return { ...base, autoAllow: false, canAlwaysAllow: false };
+    }
+    // "Hammasiga ruxsat": ask qoidalaridan boshqa hammasi
+    if (allowAll && match?.decision !== 'ask') {
+      return { ...base, autoAllow: true, reason: 'allow-all', canAlwaysAllow: true };
     }
     // 3) ask qoidasi
     if (match?.decision === 'ask') {
@@ -234,6 +294,8 @@ export class PermissionManager {
             suggestedRule: policy.canAlwaysAllow ? policy.suggestedRule : undefined,
             wholeToolRule: policy.canAlwaysAllow ? wholeToolRule(toolName) : undefined,
             canAlwaysAllow: policy.canAlwaysAllow,
+            suggestedDirectory: policy.suggestedDirectory,
+            canAllowAll: policy.canAllowAll,
             rawInput: input,
             resolve: finish,
           }),
@@ -243,6 +305,7 @@ export class PermissionManager {
       });
 
       if (decision.behavior === 'allow') {
+        if (decision.scope === 'session-all' && policy.canAllowAll) this.sessionAllowAll = true;
         if (policy.canAlwaysAllow) {
           const scope = decision.scope ?? (decision.alwaysAllowTool ? 'session-tool' : 'once');
           if (scope === 'session-tool') this.addSessionRule('allow', wholeToolRule(toolName));

@@ -21,6 +21,7 @@ export interface RunTurnParams {
   effort?: EffortLevel;
   showThinking?: boolean;
   fastMode?: boolean;
+  additionalDirectories?: string[];
   /** Fayl o'zgartiruvchi tool ishga tushishidan OLDIN chaqiriladi (checkpoint uchun). */
   onBeforeFileChange?: (toolName: string, input: Record<string, unknown>, toolUseId: string) => void;
   mcpServers?: Record<string, McpServerConfig>;
@@ -103,6 +104,7 @@ export class BehzodAgentClient {
       effort: params.effort,
       showThinking: params.showThinking,
       fastMode: params.fastMode,
+      additionalDirectories: params.additionalDirectories,
       abortController,
       canUseTool,
       mcpServers: params.mcpServers,

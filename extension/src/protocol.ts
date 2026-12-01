@@ -7,7 +7,7 @@ export type SerializablePermission = Omit<PendingPermissionRequest, 'resolve' | 
   diffAvailable?: boolean;
 };
 
-export type PermissionModeId = 'default' | 'acceptEdits' | 'plan';
+export type PermissionModeId = 'default' | 'acceptEdits' | 'plan' | 'allowAll';
 export type RuleScope = 'session' | 'project' | 'user';
 export type PermissionProfile = 'careful' | 'balanced' | 'free';
 
@@ -61,6 +61,12 @@ export interface PermissionsState {
   session: RuleSet;
   project: RuleSet;
   user: RuleSet;
+  /** Shu suhbatda "hammasiga ruxsat" bosilgan. */
+  sessionAllowAll: boolean;
+  /** Doimiy "Hammasiga ruxsat" rejimi. */
+  allowAllMode: boolean;
+  projectDirectories: string[];
+  userDirectories: string[];
   error?: string;
 }
 
@@ -126,6 +132,8 @@ export type WebviewMessage =
       behavior: 'allow' | 'deny';
       scope?: PermissionScope;
       rule?: string;
+      /** Shu papkani loyihaga qo'shib, keyin ruxsat berish. */
+      addDir?: string;
       /** Qoidani doimiy saqlash (loyiha yoki global). */
       persist?: 'project' | 'user';
       /** Eski moslik. */
@@ -140,6 +148,10 @@ export type WebviewMessage =
   | { type: 'setFastMode'; value: boolean }
   | { type: 'setShowThinking'; value: boolean }
   | { type: 'setMode'; mode: PermissionModeId }
+  | { type: 'addDirectory'; scope: 'project' | 'user'; dir: string }
+  | { type: 'removeDirectory'; scope: 'project' | 'user'; dir: string }
+  | { type: 'pickDirectory' }
+  | { type: 'setSessionAllowAll'; value: boolean }
   | { type: 'searchFiles'; query: string }
   | { type: 'openLink'; url: string }
   | { type: 'openFile'; path: string }

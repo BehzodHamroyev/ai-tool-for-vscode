@@ -62,8 +62,9 @@ const MODE_LABELS: Record<PermissionModeId, { label: string; desc: string }> = {
   default: { label: 'Ruxsat so‘rash', desc: 'Har bir amal uchun so‘raydi' },
   acceptEdits: { label: 'Tahrirni avto', desc: 'Fayl tahrirlarini avtomatik qabul qiladi' },
   plan: { label: 'Reja rejimi', desc: 'Faqat o‘qiydi va reja tuzadi' },
+  allowAll: { label: 'Hammasiga ruxsat', desc: 'So‘ramaydi (xavfli buyruqlar va loyihadan tashqariga yozish bundan mustasno)' },
 };
-const MODE_ORDER: PermissionModeId[] = ['default', 'acceptEdits', 'plan'];
+const MODE_ORDER: PermissionModeId[] = ['default', 'acceptEdits', 'allowAll', 'plan'];
 
 const COMMANDS = [
   { id: 'new', label: '/new', desc: 'Yangi suhbat boshlash' },
@@ -398,9 +399,15 @@ function showPermission(req: SerializablePermission): void {
   const warn = req.highRiskCommand
     ? `<div class="warn">⚠ Xavfli buyruq: ${esc(req.highRiskReason ?? '')} — har safar so‘raladi</div>`
     : req.outsideRoot
-      ? '<div class="warn">⚠ Loyiha papkasidan tashqarida — har safar so‘raladi</div>'
+      ? `<div class="warn">⚠ Loyiha papkasidan tashqarida${req.suggestedDirectory ? ' — papkani qo‘shsangiz, keyin so‘ralmaydi' : ''}</div>`
       : '';
   const btns: Array<{ a: string; label: string; cls?: string }> = [{ a: 'once', label: 'Ruxsat' }];
+  if (req.canAllowAll) {
+    btns.push({ a: 'session-all', label: '⚡ Shu suhbatda hammasiga ruxsat', cls: 'secondary' });
+  }
+  if (req.outsideRoot && req.suggestedDirectory) {
+    btns.push({ a: 'add-dir', label: `📁 Papkani qo‘shish: <code>${esc(req.suggestedDirectory)}</code>`, cls: 'secondary' });
+  }
   if (req.canAlwaysAllow) {
     if (req.suggestedRule && req.suggestedRule !== req.wholeToolRule) {
       btns.push({ a: 'session-rule', label: `Shu suhbatda: <code>${esc(req.suggestedRule)}</code>`, cls: 'secondary' });
@@ -501,6 +508,12 @@ function resolvePermission(action: string, target: PendingPerm | null = pendingP
   } else if (action === 'session-rule') {
     vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'session-rule', rule: req.suggestedRule });
     markPermission(el, true, `shu suhbatda: ${esc(req.suggestedRule ?? '')}`);
+  } else if (action === 'session-all') {
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'session-all' });
+    markPermission(el, true, 'shu suhbatda hammasiga ruxsat');
+  } else if (action === 'add-dir') {
+    vscode.postMessage({ type: 'permission', id, behavior: 'allow', addDir: req.suggestedDirectory });
+    markPermission(el, true, `papka qo‘shildi: ${esc(req.suggestedDirectory ?? '')}`);
   } else if (action === 'session-tool') {
     vscode.postMessage({ type: 'permission', id, behavior: 'allow', scope: 'session-tool' });
     markPermission(el, true, `shu suhbatda barcha ${esc(req.wholeToolRule ?? req.toolName)}`);
@@ -1116,6 +1129,28 @@ function renderPermissions(): void {
   const st = permState;
   permBody.innerHTML = `
     <div class="perm-section">
+      <div class="perm-section-title">Tez sozlash</div>
+      <label class="toggle"><input type="checkbox" id="perm-session-all" ${st.sessionAllowAll ? 'checked' : ''}><span><b>⚡ Shu suhbatda hammasiga ruxsat</b><br><span class="muted">Yangi suhbatda o‘chadi</span></span></label>
+      <label class="toggle"><input type="checkbox" id="perm-mode-all" ${st.allowAllMode ? 'checked' : ''}><span><b>Doim hammasiga ruxsat</b> (rejim)<br><span class="muted">Barcha suhbatlarda so‘ramaydi. <code>Shift+Tab</code> bilan ham almashadi</span></span></label>
+      <div class="muted small">Ikkalasida ham xavfli buyruqlar (<code>rm -rf</code>, <code>git push --force</code>…), <b>taqiq</b>/<b>so‘rash</b> qoidalari va loyihadan tashqariga yozish so‘raladi.</div>
+    </div>
+    <div class="perm-section">
+      <div class="perm-section-title">Qo‘shimcha papkalar</div>
+      <div class="muted small">Bu papkalar loyiha ichidagidek ishlaydi (masalan git worktree’lar).</div>
+      ${[...st.projectDirectories.map((d) => ({ d, sc: 'project' })), ...st.userDirectories.map((d) => ({ d, sc: 'user' }))]
+        .map(
+          ({ d, sc }) =>
+            `<div class="rule-row"><span class="rule-kind allow">${sc === 'project' ? 'loyiha' : 'global'}</span><code class="rule-text">${esc(d)}</code><button class="icon" data-remove-dir="${esc(d)}" data-scope="${sc}" title="O‘chirish" aria-label="O‘chirish">✕</button></div>`,
+        )
+        .join('') || '<div class="muted rule-empty">Papka yo‘q</div>'}
+      <div class="rule-add">
+        <input id="dir-text" type="text" placeholder="A:\\work\\.wt" spellcheck="false" aria-label="Papka yo‘li">
+        <select id="dir-scope" aria-label="Qayerga"><option value="project">loyiha</option><option value="user">global</option></select>
+        <button id="dir-add-btn">Qo‘shish</button>
+        <button id="dir-pick-btn" class="secondary">Tanlash…</button>
+      </div>
+    </div>
+    <div class="perm-section">
       <div class="perm-section-title">Avtomatik ruxsat</div>
       ${AUTO_ITEMS.map(
         (it) =>
@@ -1150,6 +1185,14 @@ function openPermissions(): void {
 
 permBody.addEventListener('change', (e) => {
   const t = e.target as HTMLInputElement;
+  if (t.id === 'perm-session-all') {
+    vscode.postMessage({ type: 'setSessionAllowAll', value: t.checked });
+    return;
+  }
+  if (t.id === 'perm-mode-all') {
+    vscode.postMessage({ type: 'setMode', mode: t.checked ? 'allowAll' : 'default' });
+    return;
+  }
   const key = t.dataset['auto'] as keyof AutoApprove | undefined;
   if (key && permState) vscode.postMessage({ type: 'setAutoApprove', value: { ...permState.autoApprove, [key]: t.checked } });
 });
@@ -1166,6 +1209,16 @@ permBody.addEventListener('click', (e) => {
     return;
   }
   if (t.id === 'rule-add-btn') addRuleFromForm();
+  const rd = t.closest<HTMLElement>('[data-remove-dir]');
+  if (rd) {
+    vscode.postMessage({ type: 'removeDirectory', scope: rd.dataset['scope'] as 'project' | 'user', dir: rd.dataset['removeDir'] ?? '' });
+    return;
+  }
+  if (t.id === 'dir-add-btn') {
+    const dir = ($('dir-text') as HTMLInputElement).value.trim();
+    if (dir) vscode.postMessage({ type: 'addDirectory', scope: ($('dir-scope') as HTMLSelectElement).value as 'project' | 'user', dir });
+  }
+  if (t.id === 'dir-pick-btn') vscode.postMessage({ type: 'pickDirectory' });
 });
 permBody.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).id === 'rule-text' && e.key === 'Enter') addRuleFromForm();

@@ -134,11 +134,13 @@
           "enum": [
             "default",
             "acceptEdits",
+            "allowAll",
             "plan"
           ],
           "enumDescriptions": [
             "Har amal uchun so‘raydi",
             "Fayl tahrirlarini avtomatik qabul qiladi",
+            "Hammasiga ruxsat — so‘ramaydi (xavfli buyruqlar, taqiq/so‘rash qoidalari va loyihadan tashqariga yozish bundan mustasno)",
             "Faqat o‘qiydi va reja tuzadi"
           ],
           "default": "default",
@@ -266,6 +268,15 @@
           "default": false,
           "scope": "application",
           "markdownDescription": "**Fast mode** — tezroq javob (faqat qo‘llab-quvvatlaydigan modellarda). Narxi taxminan **2 barobar** yuqori."
+        },
+        "hbAi.additionalDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Loyiha ichidagidek ishlaydigan qo‘shimcha papkalar (barcha loyihalar uchun), masalan git worktree’lar: `A:\\work\\.wt`. Shu loyiha uchungina qo‘shish — 🛡 Ruxsatlar paneli yoki ruxsat kartasidagi “📁 Papkani qo‘shish”."
         }
       }
     },

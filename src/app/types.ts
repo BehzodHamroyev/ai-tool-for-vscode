@@ -81,6 +81,10 @@ export interface PendingPermissionRequest {
   wholeToolRule?: string;
   /** "Doim ruxsat" variantlari ko'rsatiladimi (xavfli/tashqi amallar uchun yo'q). */
   canAlwaysAllow?: boolean;
+  /** Loyihadan tashqaridagi yo'l uchun qo'shishni taklif qilinadigan papka. */
+  suggestedDirectory?: string;
+  /** "Hammasiga ruxsat" tugmasi ko'rsatiladimi (xavfli buyruqlar uchun yo'q). */
+  canAllowAll?: boolean;
   /** Asl tool kirishi (diff ko'rsatish uchun; UI'ga yuborilmaydi). */
   rawInput?: Record<string, unknown>;
   resolve: (decision: PermissionDecision) => void;
@@ -92,7 +96,7 @@ export interface PendingPermissionRequest {
  * - session-tool: shu suhbat davomida butun tool
  * `alwaysAllowTool` — eski (terminal UI) moslik: session-tool bilan bir xil.
  */
-export type PermissionScope = 'once' | 'session-rule' | 'session-tool';
+export type PermissionScope = 'once' | 'session-rule' | 'session-tool' | 'session-all';
 
 export type PermissionDecision =
   | { behavior: 'allow'; scope?: PermissionScope; rule?: string; alwaysAllowTool?: boolean }

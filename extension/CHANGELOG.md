@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.2
+- **⚡ Hammasiga ruxsat:** ruxsat kartasida “Shu suhbatda hammasiga ruxsat” — bir marta bosasiz, shu suhbatda boshqa so‘ralmaydi. Doimiy variant — “Hammasiga ruxsat” rejimi (`Shift+Tab` yoki 🛡 panel). Xavfli buyruqlar, taqiq/so‘rash qoidalari va loyihadan tashqariga yozish baribir so‘raladi.
+- **📁 Qo‘shimcha papkalar:** loyihadan tashqaridagi papkalarni (masalan git worktree `A:\work\.wt\...`) loyiha ichidagidek ishlatish. Ruxsat kartasidagi “Papkani qo‘shish” tugmasi git ildizini avtomatik taklif qiladi; 🛡 panelida boshqarish; global: `hbAi.additionalDirectories`.
 - **Tuzatildi — qotib qolish:** agent bir nechta tool'ni parallel so'raganda (masalan ikkita `Read`) birinchi ruxsat kartasi javob bermay qolardi va agent cheksiz kutardi. Endi har bir karta mustaqil ishlaydi, `Enter` navbatdagi kartaga o'tadi.
 - "Shu suhbatda…" yoki yangi qoida qo'shilganda unga mos keladigan boshqa kutayotgan so'rovlar avtomatik tasdiqlanadi.
 

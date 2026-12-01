@@ -20,6 +20,8 @@ export interface AgentRunConfig {
   showThinking?: boolean;
   /** Fast mode (faqat qo'llab-quvvatlaydigan modellarda; narxi yuqori). */
   fastMode?: boolean;
+  /** Loyiha ildizidan tashqari, agent ishlay oladigan papkalar. */
+  additionalDirectories?: string[];
   abortController: AbortController;
   canUseTool: CanUseTool;
   mcpServers?: Record<string, McpServerConfig>;
@@ -117,6 +119,7 @@ export function buildAgentOptions(config: AgentRunConfig): Options {
   // Thinking o'chirilmaydi: yangi modellarda {type:'disabled'} 400 qaytaradi; faqat ko'rinishi boshqariladi.
   options.thinking = { type: 'adaptive', display: config.showThinking ? 'summarized' : 'omitted' };
   if (config.fastMode) options.settings = { fastMode: true };
+  if (config.additionalDirectories?.length) options.additionalDirectories = config.additionalDirectories;
 
   if (config.mcpServers && Object.keys(config.mcpServers).length > 0) {
     options.mcpServers = config.mcpServers;

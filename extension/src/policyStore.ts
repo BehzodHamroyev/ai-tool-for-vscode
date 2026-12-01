@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import * as vscode from 'vscode';
 import type { AutoApprove, PolicySource } from '../../src/agent/permissions.js';
 import { emptyRules, mergeRules, RULE_KINDS, validateRule, type RuleKind, type RuleSet } from '../../src/agent/rules.js';
@@ -5,6 +7,7 @@ import { emptyRules, mergeRules, RULE_KINDS, validateRule, type RuleKind, type R
 export type RuleScope = 'session' | 'project' | 'user';
 
 const PROJECT_KEY = 'hbAi.projectRules';
+const PROJECT_DIRS_KEY = 'hbAi.projectDirectories';
 
 /**
  * Doimiy ruxsat qoidalari:
@@ -34,6 +37,61 @@ export class PolicyStore implements PolicySource {
 
   rules(): RuleSet {
     return mergeRules(this.projectRules(), this.userRules());
+  }
+
+  /** Shu loyiha uchun qo'shilgan papkalar (workspaceState — repoga tushmaydi). */
+  projectDirectories(): string[] {
+    return this.ctx.workspaceState.get<string[]>(PROJECT_DIRS_KEY, []);
+  }
+
+  userDirectories(): string[] {
+    return this.cfg()
+      .get<string[]>('additionalDirectories', [])
+      .filter((d) => typeof d === 'string' && d.trim() !== '');
+  }
+
+  additionalDirectories(): string[] {
+    return [...new Set([...this.projectDirectories(), ...this.userDirectories()].map((d) => path.resolve(d)))];
+  }
+
+  allowAll(): boolean {
+    return this.cfg().get<string>('permissionMode', 'default') === 'allowAll';
+  }
+
+  /** Xato matni yoki undefined. */
+  async addDirectory(scope: 'project' | 'user', dir: string): Promise<string | undefined> {
+    const d = dir.trim();
+    if (!d || !path.isAbsolute(d)) return 'To‘liq (absolyut) yo‘l kiriting';
+    try {
+      if (!fs.statSync(d).isDirectory()) return 'Bu papka emas';
+    } catch {
+      return 'Papka topilmadi';
+    }
+    const norm = path.resolve(d);
+    if (path.parse(norm).root === norm) return 'Butun diskni qo‘shib bo‘lmaydi — aniqroq papka tanlang';
+    if (scope === 'project') {
+      const cur = this.projectDirectories();
+      if (!cur.includes(norm)) await this.ctx.workspaceState.update(PROJECT_DIRS_KEY, [...cur, norm]);
+    } else {
+      const cur = this.userDirectories();
+      if (!cur.includes(norm)) await this.cfg().update('additionalDirectories', [...cur, norm], vscode.ConfigurationTarget.Global);
+    }
+    return undefined;
+  }
+
+  async removeDirectory(scope: 'project' | 'user', dir: string): Promise<void> {
+    if (scope === 'project') {
+      await this.ctx.workspaceState.update(
+        PROJECT_DIRS_KEY,
+        this.projectDirectories().filter((d) => d !== dir),
+      );
+    } else {
+      await this.cfg().update(
+        'additionalDirectories',
+        this.userDirectories().filter((d) => d !== dir),
+        vscode.ConfigurationTarget.Global,
+      );
+    }
   }
 
   autoApprove(): AutoApprove {
@@ -78,6 +136,8 @@ export class PolicyStore implements PolicySource {
 
   async clearAll(): Promise<void> {
     await this.ctx.workspaceState.update(PROJECT_KEY, undefined);
+    await this.ctx.workspaceState.update(PROJECT_DIRS_KEY, undefined);
+    await this.cfg().update('additionalDirectories', undefined, vscode.ConfigurationTarget.Global);
     for (const k of RULE_KINDS) await this.cfg().update(`permissions.${k}`, undefined, vscode.ConfigurationTarget.Global);
     await this.cfg().update('autoApprove', undefined, vscode.ConfigurationTarget.Global);
   }

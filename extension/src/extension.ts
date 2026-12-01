@@ -38,7 +38,7 @@ const LEGACY_STATE_SDK_SESSION = 'hbAi.sdkSessionId';
 const STATE_ACTIVE_SESSION = 'hbAi.activeSessionId';
 const STATE_ONBOARDED = 'hbAi.onboarded';
 const STATE_MODELS = 'hbAi.modelsCache';
-const MODES: PermissionModeId[] = ['default', 'acceptEdits', 'plan'];
+const MODES: PermissionModeId[] = ['default', 'acceptEdits', 'plan', 'allowAll'];
 const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -113,7 +113,12 @@ class ChatProvider implements vscode.WebviewViewProvider {
         if (['hbAi.model', 'hbAi.effort', 'hbAi.fastMode', 'hbAi.showThinking'].some((k) => e.affectsConfiguration(k))) {
           this.postModelState();
         }
-        if (e.affectsConfiguration('hbAi.permissionMode')) this.post({ type: 'mode_changed', mode: this.mode() });
+        if (e.affectsConfiguration('hbAi.permissionMode')) {
+          this.post({ type: 'mode_changed', mode: this.mode() });
+          this.postPermissions();
+          if (this.mode() === 'allowAll') this.resolveCoveredPending();
+        }
+        if (e.affectsConfiguration('hbAi.additionalDirectories')) this.postPermissions();
         if (e.affectsConfiguration('hbAi.permissions') || e.affectsConfiguration('hbAi.autoApprove')) this.postPermissions();
       }),
       vscode.window.onDidChangeActiveTextEditor(() => this.scheduleEditorContext()),
@@ -433,6 +438,10 @@ class ChatProvider implements vscode.WebviewViewProvider {
         session: this.client.permissions.getSessionRules(),
         project: this.policy.projectRules(),
         user: this.policy.userRules(),
+        sessionAllowAll: this.client.permissions.getSessionAllowAll(),
+        allowAllMode: this.mode() === 'allowAll',
+        projectDirectories: this.policy.projectDirectories(),
+        userDirectories: this.policy.userDirectories(),
         error,
       },
     });
@@ -750,6 +759,16 @@ class ChatProvider implements vscode.WebviewViewProvider {
           this.resolvePermission(m.id, { behavior: 'deny', message: 'Foydalanuvchi rad etdi.' });
           break;
         }
+        if (m.addDir) {
+          const err = await this.policy.addDirectory('project', m.addDir);
+          if (err) void vscode.window.showWarningMessage(`HB AI: papka qo‘shilmadi (${err}). Faqat shu safar ruxsat berildi.`);
+          this.resolvePermission(m.id, { behavior: 'allow', scope: 'once' });
+          if (!err) {
+            this.postPermissions();
+            this.resolveCoveredPending();
+          }
+          break;
+        }
         if (m.persist && m.rule) {
           const err = await this.policy.add(m.persist, 'allow', m.rule);
           if (err) void vscode.window.showWarningMessage(`HB AI: qoida saqlanmadi (${err}). Faqat shu safar ruxsat berildi.`);
@@ -778,6 +797,35 @@ class ChatProvider implements vscode.WebviewViewProvider {
         break;
       case 'rewind':
         await this.rewind(m.messageId);
+        break;
+      case 'addDirectory': {
+        const err = await this.policy.addDirectory(m.scope, m.dir);
+        this.postPermissions(false, err);
+        if (!err) this.resolveCoveredPending();
+        break;
+      }
+      case 'removeDirectory':
+        await this.policy.removeDirectory(m.scope, m.dir);
+        this.postPermissions();
+        break;
+      case 'pickDirectory': {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectFolders: true,
+          canSelectFiles: false,
+          canSelectMany: false,
+          openLabel: 'Papkani qo‘shish',
+        });
+        if (picked?.[0]) {
+          const err = await this.policy.addDirectory('project', picked[0].fsPath);
+          this.postPermissions(false, err);
+          if (!err) this.resolveCoveredPending();
+        }
+        break;
+      }
+      case 'setSessionAllowAll':
+        this.client.permissions.setSessionAllowAll(m.value);
+        this.postPermissions();
+        if (m.value) this.resolveCoveredPending();
         break;
       case 'getPermissions':
         this.postPermissions(m.open);
@@ -894,7 +942,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
         effort: this.effectiveEffort(),
         showThinking: cfg().get<boolean>('showThinking', true),
         fastMode: cfg().get<boolean>('fastMode', false) && this.currentModelInfo()?.fastMode === true,
-        permissionMode: this.mode(),
+        // 'allowAll' — HB AI'ning o'z rejimi; SDK'ga oddiy 'default' yuboriladi, qarorni PermissionManager qiladi.
+        permissionMode: this.mode() === 'allowAll' ? 'default' : (this.mode() as 'default' | 'acceptEdits' | 'plan'),
+        additionalDirectories: this.policy.additionalDirectories(),
         resumeSdkSessionId: this.session.sdkSessionId,
         resumeSessionAt: this.session.resumeAt ?? null,
         apiKey,

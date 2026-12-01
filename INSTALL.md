@@ -106,7 +106,7 @@ To‘liq va doim yangi ro‘yxat: **[GitHub Releases](https://github.com/BehzodH
 
 | Versiya | Asosiy o‘zgarishlar | Yuklab olish |
 |---|---|---|
-| **0.3.2** | Parallel ruxsat so'rovlarida qotib qolish tuzatildi | [v0.3.2](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.2) |
+| **0.3.2** | “Hammasiga ruxsat” (bir bosishda), qo‘shimcha papkalar (worktree), parallel ruxsatlarda qotib qolish tuzatildi | [v0.3.2](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.2) |
 | 0.3.1 | Model, effort (fikrlash chuqurligi) va fast mode tanlash, fikrlash bloki, ruxsatni `Enter` bilan tasdiqlash | [v0.3.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.1) |
 | 0.3.0 | Ruxsat qoidalari va “Shu suhbatda” tugmalari, checkpoint/qaytarish, editor diff (✓/✕), rasm biriktirish, editor konteksti, yangilash va versiya tanlash, Uninstall, boshlang‘ich sozlash | [v0.3.0](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.0) |
 | 0.2.1 | Xavfsizlik tuzatishlari, tugmalar kontrasti | [v0.2.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.2.1) |
@@ -134,6 +134,12 @@ HB AI fayl yozishdan yoki buyruq bajarishdan oldin ruxsat so‘raydi. Ruxsat kar
 | **Shu suhbatda barcha …** | Shu suhbat davomida butun tool (barcha tahrirlar yoki barcha buyruqlar) |
 | **Qoida qilib saqlash…** | Qoidani tahrirlab, **shu loyiha** yoki **barcha loyihalar** uchun doimiy saqlash |
 | **Rad etish** | Taqiqlash |
+
+**Tez-tez so‘ramasligi uchun:**
+- **⚡ Shu suhbatda hammasiga ruxsat** — kartadagi tugma: bir bosishda shu suhbat oxirigacha so‘ramaydi.
+- **Hammasiga ruxsat rejimi** — composer’dagi rejim chipi yoki `Shift+Tab`: barcha suhbatlarda so‘ramaydi.
+- **📁 Papkani qo‘shish** — loyihadan tashqaridagi papka (masalan git worktree) uchun: qo‘shgach u loyiha ichidagidek ishlaydi.
+- Bularning hammasida ham xavfli buyruqlar, *taqiq/so‘rash* qoidalari va loyihadan tashqariga **yozish** so‘raladi.
 
 Klaviatura:
 - **`Enter`** — tanlangan tugmani tasdiqlash (sukut bo‘yicha **Ruxsat** tanlangan bo‘ladi)
