@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+- **Tuzatildi — qotib qolish:** agent bir nechta tool'ni parallel so'raganda (masalan ikkita `Read`) birinchi ruxsat kartasi javob bermay qolardi va agent cheksiz kutardi. Endi har bir karta mustaqil ishlaydi, `Enter` navbatdagi kartaga o'tadi.
+- "Shu suhbatda…" yoki yangi qoida qo'shilganda unga mos keladigan boshqa kutayotgan so'rovlar avtomatik tasdiqlanadi.
+
 ## 0.3.1
 - **Model, effort va fast mode tanlash** (Claude Code kabi): composer’dagi model chipi (`Opus · xhigh ⚡`) — model, effort darajasi (`auto` / `low` / `medium` / `high` / `xhigh` / `max`), ⚡ fast mode va 💭 fikrlashni ko‘rsatish. Model ro‘yxati va har bir model qo‘llab-quvvatlaydigan effort darajalari SDK’dan (`supportedModels()`) olinadi.
 - **Fikrlash bloki:** model o‘ylash jarayonining qisqacha xulosasi chatda yig‘iladigan blok sifatida.

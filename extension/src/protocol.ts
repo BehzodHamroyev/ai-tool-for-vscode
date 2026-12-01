@@ -94,7 +94,7 @@ export type HostMessage =
     }
   | { type: 'event'; event: Exclude<NormalizedAgentEvent, { type: 'permission_requested' }> }
   | { type: 'permission'; request: SerializablePermission }
-  | { type: 'permission_resolved'; id: string; behavior: 'allow' | 'deny' }
+  | { type: 'permission_resolved'; id: string; behavior: 'allow' | 'deny'; note?: string }
   | { type: 'user_message'; message: ChatMessage }
   | { type: 'busy'; busy: boolean }
   | { type: 'reset' }

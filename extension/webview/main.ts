@@ -112,7 +112,15 @@ let streamingText = '';
 let thinkingEl: HTMLElement | null = null;
 let currentGroup: ToolGroup | null = null;
 let todoEl: HTMLElement | null = null;
-let pendingPermEl: { el: HTMLElement; id: string; req: SerializablePermission } | null = null;
+interface PendingPerm {
+  el: HTMLElement;
+  id: string;
+  req: SerializablePermission;
+}
+/** Klaviatura boshqaradigan (faol) karta. */
+let pendingPermEl: PendingPerm | null = null;
+/** Barcha javob kutayotgan kartalar — agent bir nechta tool'ni parallel so'rashi mumkin. */
+const pendingPerms = new Map<string, PendingPerm>();
 
 interface ToolGroup {
   el: HTMLElement;
@@ -425,16 +433,22 @@ function showPermission(req: SerializablePermission): void {
        <div class="muted rule-help">Masalan: <code>Bash(npm test:*)</code>, <code>Edit(src/**)</code>, <code>WebFetch(domain:github.com)</code></div>
      </div>`;
   appendEl(el);
-  pendingPermEl = { el, id: req.id, req };
-  selectPermission(0);
+  const entry: PendingPerm = { el, id: req.id, req };
+  pendingPerms.set(req.id, entry);
+  if (!pendingPermEl) {
+    pendingPermEl = entry;
+    selectPermission(0);
+  } else {
+    el.classList.add('queued');
+  }
   updateThinking();
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
-    if (b) resolvePermission(b.dataset['a'] ?? 'deny');
+    if (b) resolvePermission(b.dataset['a'] ?? 'deny', entry);
   });
   el.querySelector<HTMLInputElement>('.rule-input')?.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') resolvePermission('save-confirm');
+    if (e.key === 'Enter') resolvePermission('save-confirm', entry);
   });
   scrollDown(true);
 }
@@ -446,9 +460,23 @@ function markPermission(el: HTMLElement, allowed: boolean, note = ''): void {
   el.classList.add('resolved');
 }
 
-function resolvePermission(action: string): void {
-  if (!pendingPermEl) return;
-  const { el, id, req } = pendingPermEl;
+/** Karta hal qilindi: ro'yxatdan chiqariladi, klaviatura navbatdagi kartaga o'tadi. */
+function finishPermission(entry: PendingPerm): void {
+  pendingPerms.delete(entry.id);
+  entry.el.classList.remove('queued');
+  if (pendingPermEl === entry) {
+    pendingPermEl = pendingPerms.values().next().value ?? null;
+    if (pendingPermEl) {
+      pendingPermEl.el.classList.remove('queued');
+      selectPermission(0);
+      pendingPermEl.el.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function resolvePermission(action: string, target: PendingPerm | null = pendingPermEl): void {
+  if (!target || !pendingPerms.has(target.id)) return;
+  const { el, id, req } = target;
   if (action === 'diff') {
     vscode.postMessage({ type: 'openDiff', id });
     return;
@@ -461,7 +489,7 @@ function resolvePermission(action: string): void {
     }
     return;
   }
-  pendingPermEl = null;
+  finishPermission(target);
   if (action === 'deny') {
     vscode.postMessage({ type: 'permission', id, behavior: 'deny' });
     markPermission(el, false);
@@ -547,6 +575,8 @@ function setBusy(b: boolean): void {
   if (!b) {
     endThinking();
     endStreaming();
+    for (const p of pendingPerms.values()) markPermission(p.el, false, 'to‘xtatildi');
+    pendingPerms.clear();
     pendingPermEl = null;
     for (const g of Array.from(messagesEl.querySelectorAll<HTMLElement>('.tool-group'))) {
       // 3+ amal bo'lsa tugagach avtomatik yig'iladi (foydalanuvchi o'zi ochgan bo'lsa tegmaymiz)
@@ -568,6 +598,7 @@ function resetView(): void {
   thinkingEl = null;
   currentGroup = null;
   todoEl = null;
+  pendingPerms.clear();
   pendingPermEl = null;
   usageEl.textContent = '';
   titleEl.textContent = DEFAULT_TITLE;
@@ -1345,11 +1376,13 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       if (msg.open) openPanel('perm');
       break;
     case 'permission_resolved':
-      if (pendingPermEl && pendingPermEl.id === msg.id) {
-        const { el } = pendingPermEl;
-        pendingPermEl = null;
-        markPermission(el, msg.behavior === 'allow', 'diff oynasida');
-        updateThinking();
+      {
+        const p = pendingPerms.get(msg.id);
+        if (p) {
+          finishPermission(p);
+          markPermission(p.el, msg.behavior === 'allow', msg.note ?? 'diff oynasida');
+          updateThinking();
+        }
       }
       break;
     case 'editor_context':

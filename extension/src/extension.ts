@@ -93,6 +93,8 @@ class ChatProvider implements vscode.WebviewViewProvider {
   /** Joriy suhbat; birinchi xabar yuborilganda diskka saqlanadi. */
   private session: StoredSession;
   private readonly pending = new Map<string, (d: PermissionDecision) => void>();
+  /** Kutilayotgan so'rovlarning tool nomi va kirishi — yangi qoida qo'shilganda qayta baholash uchun. */
+  private readonly pendingReqs = new Map<string, { toolName: string; input: Record<string, unknown> }>();
   private ctxTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -352,6 +354,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
       void this.diffs.close(id);
     }
     this.pending.clear();
+    this.pendingReqs.clear();
     await this.client.interrupt();
   }
 
@@ -443,6 +446,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
   private async addRule(scope: RuleScope, kind: RuleKind, rule: string): Promise<void> {
     const err = scope === 'session' ? this.client.permissions.addSessionRule(kind, rule) : await this.policy.add(scope, kind, rule);
     this.postPermissions(false, err);
+    if (!err) this.resolveCoveredPending();
   }
 
   private async removeRule(scope: RuleScope, kind: RuleKind, rule: string): Promise<void> {
@@ -451,13 +455,27 @@ class ChatProvider implements vscode.WebviewViewProvider {
     this.postPermissions();
   }
 
-  private resolvePermission(id: string, decision: PermissionDecision): void {
+  private resolvePermission(id: string, decision: PermissionDecision, note?: string): void {
     const resolve = this.pending.get(id);
     if (!resolve) return;
     this.pending.delete(id);
+    this.pendingReqs.delete(id);
     resolve(decision);
     void this.diffs.close(id);
-    this.post({ type: 'permission_resolved', id, behavior: decision.behavior });
+    if (note !== undefined) this.post({ type: 'permission_resolved', id, behavior: decision.behavior, note });
+    else this.post({ type: 'permission_resolved', id, behavior: decision.behavior });
+  }
+
+  /**
+   * Yangi qoida (shu suhbatda / doimiy) qo'shilgandan keyin parallel kutayotgan boshqa
+   * so'rovlarni qayta baholaydi: endi avtomatik ruxsat olsa — tasdiqlaydi (Claude Code kabi).
+   */
+  private resolveCoveredPending(): void {
+    for (const [id, r] of [...this.pendingReqs]) {
+      const policy = this.client.permissions.evaluatePolicy(r.toolName, r.input);
+      if (policy.autoAllow) this.resolvePermission(id, { behavior: 'allow', scope: 'once' }, 'qoida bo‘yicha');
+      else if (policy.autoDeny) this.resolvePermission(id, { behavior: 'deny', message: 'Ruxsat qoidasi bilan taqiqlangan.' }, 'qoida bo‘yicha');
+    }
   }
 
   /** Editor sarlavhasidagi ✓ / ✕ (diff oynasi). */
@@ -737,10 +755,17 @@ class ChatProvider implements vscode.WebviewViewProvider {
           if (err) void vscode.window.showWarningMessage(`HB AI: qoida saqlanmadi (${err}). Faqat shu safar ruxsat berildi.`);
           else this.postPermissions();
           this.resolvePermission(m.id, { behavior: 'allow', scope: 'once' });
+          if (!err) this.resolveCoveredPending();
           break;
         }
         this.resolvePermission(m.id, { behavior: 'allow', scope: m.scope ?? (m.always ? 'session-tool' : 'once'), rule: m.rule });
-        if (m.scope && m.scope !== 'once') setTimeout(() => this.postPermissions(), 0);
+        if (m.scope && m.scope !== 'once') {
+          // Sessiya qoidasi SDK handler'ida (keyingi microtask) qo'shiladi — undan keyin qayta baholaymiz.
+          setTimeout(() => {
+            this.postPermissions();
+            this.resolveCoveredPending();
+          }, 0);
+        }
         break;
       }
       case 'openDiff':
@@ -901,6 +926,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
     const cwd = workspaceCwd();
     const diffAvailable = Boolean(rawInput && EDIT_TOOLS.has(req.toolName) && this.diffs.prepare(req.id, req.toolName, rawInput, cwd));
     return new Promise<PermissionDecision>((resolve) => {
+      if (rawInput) this.pendingReqs.set(req.id, { toolName: req.toolName, input: rawInput });
       this.pending.set(req.id, (d) => {
         sdkResolve(d);
         resolve(d);

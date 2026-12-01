@@ -273,3 +273,5 @@ button.chip.ctx.off { text-decoration: line-through; opacity: 0.6; }
 .thinking-block summary { cursor: pointer; user-select: none; }
 .thinking-block.live summary { color: var(--accent); }
 .thinking-block .tb-body { white-space: pre-wrap; max-height: 220px; overflow-y: auto; margin-top: 4px; font-style: italic; }
+.card.permission.queued { border-color: var(--border); }
+.card.permission.queued .perm-hint { display: none; }
