@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+- **⏰ Rejalashtirilgan vazifalar:** masalan “har kuni 09:00 da backend o‘zgarishlarini tekshir” — belgilangan kun va vaqtda HB AI o‘zi yangi suhbatda ishga tushadi va natijani xabarnoma bilan bildiradi (VS Code ochiq bo‘lishi kerak; kechroq ochilsa o‘sha kuni bir marta ishlaydi). `/schedule`, `⋯` menyusi yoki “HB AI: Rejalashtirilgan vazifalar”. Ruxsat kerak bo‘lsa xabarnoma chiqadi.
+- **Tuzatildi — ortiqcha “xavfli” belgilash:** aniq fayl(lar)ni o‘chirish (masalan `curl … ; rm -f /tmp/r.json`) endi xavfli hisoblanmaydi, shuning uchun “Hammasiga ruxsat” rejimida so‘ralmaydi. Rekursiv (`rm -r`, `Remove-Item -Recurse`, `rmdir /s`) va keng (`*`, `/`, `~`, `..`) o‘chirish avvalgidek so‘raladi.
+
 ## 0.3.2
 - **⚡ Hammasiga ruxsat:** ruxsat kartasida “Shu suhbatda hammasiga ruxsat” — bir marta bosasiz, shu suhbatda boshqa so‘ralmaydi. Doimiy variant — “Hammasiga ruxsat” rejimi (`Shift+Tab` yoki 🛡 panel). Xavfli buyruqlar, taqiq/so‘rash qoidalari va loyihadan tashqariga yozish baribir so‘raladi.
 - **📁 Qo‘shimcha papkalar:** loyihadan tashqaridagi papkalarni (masalan git worktree `A:\work\.wt\...`) loyiha ichidagidek ishlatish. Ruxsat kartasidagi “Papkani qo‘shish” tugmasi git ildizini avtomatik taklif qiladi; 🛡 panelida boshqarish; global: `hbAi.additionalDirectories`.

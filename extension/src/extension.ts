@@ -31,6 +31,8 @@ import type {
 } from './protocol.js';
 import { SessionStore } from './sessionStore.js';
 import { Updater } from './updater.js';
+import { Scheduler } from './scheduler.js';
+import type { ScheduledTask } from './scheduleUtils.js';
 
 const SECRET_KEY = 'hbAi.apiKey';
 const LEGACY_STATE_MESSAGES = 'hbAi.messages';
@@ -96,6 +98,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
   /** Kutilayotgan so'rovlarning tool nomi va kirishi — yangi qoida qo'shilganda qayta baholash uchun. */
   private readonly pendingReqs = new Map<string, { toolName: string; input: Record<string, unknown> }>();
   private ctxTimer: NodeJS.Timeout | undefined;
+  /** Hozir bajarilayotgan rejalashtirilgan vazifa nomi (xabarnomalar uchun). */
+  private scheduledRun: string | null = null;
+  scheduler?: Scheduler;
 
   constructor(
     private readonly ctx: vscode.ExtensionContext,
@@ -637,6 +642,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
       { label: '$(versions) Boshqa versiyani o‘rnatish…', cmd: 'installVersion' },
       { label: '$(github) Release’lar va o‘zgarishlar', cmd: 'openReleases' },
       { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: '$(clock) Rejalashtirilgan vazifalar (har kuni ertalab…)', cmd: 'schedules' },
       { label: '$(rocket) Boshlang‘ich sozlash', cmd: 'onboarding' },
       { label: '$(key) API kalitni o‘zgartirish', cmd: 'setApiKey' },
       { label: '$(settings-gear) Sozlamalar', cmd: 'openSettings' },
@@ -667,6 +673,9 @@ class ChatProvider implements vscode.WebviewViewProvider {
         return;
       case 'onboarding':
         return this.showOnboarding();
+      case 'schedules':
+        await this.scheduler?.manage();
+        return;
       case 'menu':
         return this.showMenu();
       case 'setApiKey':
@@ -891,7 +900,41 @@ class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   // ---------- turn ----------
-  private async runTurn(text: string, rawImages: ImageAttachment[], includeContext: boolean): Promise<void> {
+  /**
+   * Rejalashtirilgan vazifani yangi suhbatda ishga tushiradi. Band bo'lsa yoki kalit yo'q bo'lsa — false.
+   * Tugagach (yoki ruxsat kerak bo'lsa) VS Code xabarnomasi chiqadi.
+   */
+  async runScheduled(task: ScheduledTask): Promise<boolean> {
+    if (this.busy || this.scheduledRun) return false;
+    if (!(await this.getApiKey())) {
+      void vscode.window.showWarningMessage(`HB AI: “${task.name}” ishga tushmadi — API kalit kiritilmagan.`);
+      return true;
+    }
+    await this.newChat();
+    this.scheduledRun = task.name;
+    const before = this.session.messages.length;
+    const prompt = [
+      `[Rejalashtirilgan vazifa: “${task.name}”, ${new Date().toLocaleString()}]`,
+      task.prompt,
+      '',
+      'Bu vazifa avtomatik ishga tushirildi — foydalanuvchi hozir kuzatmayotgan bo‘lishi mumkin. Savol berma; oxirida qisqa xulosa yoz (nima topildi yoki “yangilik yo‘q”).',
+    ].join('\n');
+    try {
+      await this.runTurn(prompt, [], false, `⏰ ${task.name}`);
+    } finally {
+      this.scheduledRun = null;
+    }
+    const answer = [...this.session.messages.slice(before)].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+    const summary = answer.replace(/[#*`>_]/g, '').replace(/\s+/g, ' ').trim();
+    const pick = await vscode.window.showInformationMessage(
+      `HB AI ⏰ “${task.name}” bajarildi${summary ? `: ${summary.slice(0, 160)}${summary.length > 160 ? '…' : ''}` : ''}`,
+      'Ochish',
+    );
+    if (pick) await this.focus();
+    return true;
+  }
+
+  private async runTurn(text: string, rawImages: ImageAttachment[], includeContext: boolean, titleOverride?: string): Promise<void> {
     const prompt = text.trim();
     if (!prompt || this.busy) return;
 
@@ -919,7 +962,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
       ...(contextLabels.length ? { context: contextLabels } : {}),
     };
     if (this.session.messages.length === 0) {
-      this.session.title = makeTitle(prompt);
+      this.session.title = titleOverride ?? makeTitle(prompt);
       this.session.createdAt = userMsg.createdAt;
       this.post({ type: 'title', title: this.session.title });
     }
@@ -982,6 +1025,12 @@ class ChatProvider implements vscode.WebviewViewProvider {
         resolve(d);
       });
       this.post({ type: 'permission', request: { ...serializable, diffAvailable } });
+      if (this.scheduledRun) {
+        const name = this.scheduledRun;
+        void vscode.window
+          .showWarningMessage(`HB AI ⏰ “${name}” ruxsat kutmoqda: ${req.toolName} — ${req.summary.slice(0, 80)}`, 'Ochish')
+          .then((p) => p && this.focus());
+      }
       if (diffAvailable && cfg().get<boolean>('diff.autoOpen', true)) void this.diffs.open(req.id, true);
     });
   }
@@ -1119,11 +1168,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
     reg('hbAi.clearData', () => provider.clearData()),
     reg('hbAi.uninstall', () => provider.uninstall()),
     reg('hbAi.menu', () => provider.showMenu()),
+    reg('hbAi.schedules', () => scheduler.manage()),
     reg('hbAi.insertSelection', () => provider.insertSelection()),
     reg('hbAi.diff.accept', (uri?: vscode.Uri) => provider.acceptDiff(uri)),
     reg('hbAi.diff.reject', (uri?: vscode.Uri) => provider.rejectDiff(uri)),
   );
   void updater.checkOnStartup();
+  const scheduler = new Scheduler(ctx, (t) => provider.runScheduled(t));
+  provider.scheduler = scheduler;
+  scheduler.start();
+  ctx.subscriptions.push(scheduler);
 }
 
 export function deactivate(): void {}

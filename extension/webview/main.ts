@@ -76,6 +76,7 @@ const COMMANDS = [
   { id: 'attach', label: '/attach', desc: 'Rasm yoki fayl biriktirish' },
   { id: 'update', label: '/update', desc: 'Yangilanishni tekshirish' },
   { id: 'versions', label: '/versions', desc: 'Boshqa versiyani o‘rnatish' },
+  { id: 'schedule', label: '/schedule', desc: 'Rejalashtirilgan vazifalar (masalan har kuni 09:00 da review)' },
   { id: 'settings', label: '/settings', desc: 'Boshlang‘ich sozlash (ruxsat profili va h.k.)' },
   { id: 'help', label: '/help', desc: 'Yordam' },
 ];
@@ -776,6 +777,9 @@ function runCommand(id: string): void {
       break;
     case 'settings':
       hostCommand('onboarding');
+      break;
+    case 'schedule':
+      hostCommand('schedules');
       break;
     case 'help':
       addSystem(

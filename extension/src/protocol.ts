@@ -79,7 +79,8 @@ export type HostCommand =
   | 'onboarding'
   | 'menu'
   | 'setApiKey'
-  | 'openSettings';
+  | 'openSettings'
+  | 'schedules';
 
 /** Host -> webview */
 export type HostMessage =

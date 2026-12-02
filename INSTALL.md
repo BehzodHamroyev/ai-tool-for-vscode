@@ -54,7 +54,7 @@ Release sahifasidagi **Assets** bo‘limidan **o‘z tizimingizga mos bitta** `.
 
 **C usul — terminal:**
 ```bash
-code --install-extension hb-ai-win32-x64-0.3.2.vsix
+code --install-extension hb-ai-win32-x64-0.3.3.vsix
 ```
 
 O‘rnatilgach chap paneldagi **✻ HB AI** ikonkasini bosing.
@@ -62,9 +62,9 @@ O‘rnatilgach chap paneldagi **✻ HB AI** ikonkasini bosing.
 **Fayl butunligini tekshirish (ixtiyoriy):** Release’dagi `SHA256SUMS.txt` bilan solishtiring:
 ```bash
 # Windows (PowerShell)
-Get-FileHash .\hb-ai-win32-x64-0.3.2.vsix -Algorithm SHA256
+Get-FileHash .\hb-ai-win32-x64-0.3.3.vsix -Algorithm SHA256
 # macOS / Linux
-shasum -a 256 hb-ai-darwin-arm64-0.3.2.vsix
+shasum -a 256 hb-ai-darwin-arm64-0.3.3.vsix
 ```
 
 ## 4. Birinchi ishga tushirish
@@ -106,7 +106,8 @@ To‘liq va doim yangi ro‘yxat: **[GitHub Releases](https://github.com/BehzodH
 
 | Versiya | Asosiy o‘zgarishlar | Yuklab olish |
 |---|---|---|
-| **0.3.2** | “Hammasiga ruxsat” (bir bosishda), qo‘shimcha papkalar (worktree), parallel ruxsatlarda qotib qolish tuzatildi | [v0.3.2](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.2) |
+| **0.3.3** | ⏰ Rejalashtirilgan vazifalar (masalan har kuni ertalab review), ortiqcha “xavfli” belgilash tuzatildi | [v0.3.3](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.3) |
+| 0.3.2 | “Hammasiga ruxsat” (bir bosishda), qo‘shimcha papkalar (worktree), parallel ruxsatlarda qotib qolish tuzatildi | [v0.3.2](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.2) |
 | 0.3.1 | Model, effort (fikrlash chuqurligi) va fast mode tanlash, fikrlash bloki, ruxsatni `Enter` bilan tasdiqlash | [v0.3.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.1) |
 | 0.3.0 | Ruxsat qoidalari va “Shu suhbatda” tugmalari, checkpoint/qaytarish, editor diff (✓/✕), rasm biriktirish, editor konteksti, yangilash va versiya tanlash, Uninstall, boshlang‘ich sozlash | [v0.3.0](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.3.0) |
 | 0.2.1 | Xavfsizlik tuzatishlari, tugmalar kontrasti | [v0.2.1](https://github.com/BehzodHamroyev/ai-tool-for-vscode/releases/tag/v0.2.1) |
@@ -188,6 +189,7 @@ Barcha loyihalar uchun qoidalarni `settings.json` da ham yozish mumkin:
 | **Editor konteksti** | Composer’dagi `📄 fayl.ts:10-20` chipi — ochiq fayl va belgilangan kod xabarga qo‘shiladi (bosib o‘chirish/yoqish) |
 | **Belgilangan kodni qo‘shish** | Kodni belgilab `Ctrl+Alt+K` (Mac: `Cmd+Alt+K`) yoki o‘ng tugma → *Belgilangan kodni HB AI’ga qo‘shish* |
 | **HB AI’ni ochish** | `Ctrl+Esc` (Mac: `Cmd+Esc`) |
+| **⏰ Rejalashtirilgan vazifalar** | `/schedule` yoki `⋯` → *Rejalashtirilgan vazifalar* → *Yangi vazifa*: nom, prompt (masalan “backend o‘zgarishlar jurnali va swagger’ni tekshir, yangilik bo‘lsa xabar ber”), soat (`09:00`) va kunlar. Belgilangan vaqtda HB AI o‘zi yangi suhbatda ishlaydi va natijani xabarnoma bilan bildiradi. VS Code ochiq bo‘lishi kerak (kechroq ochilsa o‘sha kuni bir marta ishlaydi). So‘ramasdan ishlashi uchun “Hammasiga ruxsat” rejimini yoqing. Vazifalar faqat shu loyiha uchun, faqat sizning kompyuteringizda saqlanadi |
 | **Suhbatlar tarixi** | 🕘 tugmasi yoki `/history` — qidirish, ochish, qayta nomlash, o‘chirish |
 | **Model, effort, fast mode** | Composer’dagi model chipi (masalan `Opus · xhigh ⚡`): model; **effort** — fikrlash chuqurligi (`auto` — model o‘zi tanlaydi, `low` tez/tejamkor … `xhigh` coding uchun eng yaxshisi, `max` eng chuqur); **⚡ fast mode** — tezroq, ~2× narx (faqat qo‘llab-quvvatlaydigan modellarda); **💭 fikrlashni ko‘rsatish**. Ro‘yxat birinchi suhbatdan keyin aniq model imkoniyatlari bilan yangilanadi |
 | **Ruxsat rejimi** | Composer’dagi chip; `Shift+Tab` bilan almashtirish |

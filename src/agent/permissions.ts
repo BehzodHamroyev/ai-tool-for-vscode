@@ -24,9 +24,6 @@ const LOW_RISK_READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'TaskList', '
 const CMD = String.raw`(?:^|[;&|(]\s*|\bsudo\s+)`;
 
 const HIGH_RISK_COMMAND_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
-  { pattern: /\brm\s+(-[a-z]*[rf]|--recursive|--force)/i, reason: 'Rekursiv yoki majburiy fayl o‘chirish (rm)' },
-  { pattern: /\bRemove-Item\b/i, reason: 'PowerShell Remove-Item buyrug‘i' },
-  { pattern: new RegExp(`${CMD}(rmdir|rd|del|erase)\\b`, 'i'), reason: 'Fayl yoki papka o‘chirish buyrug‘i' },
   { pattern: new RegExp(`${CMD}(format|diskpart|bcdedit|cipher|mkfs(\\.\\w+)?|dd)\\b`, 'i'), reason: 'Disk yoki tizim bo‘limiga ta’sir qiluvchi buyruq' },
   { pattern: /\b(reg\s+(add|delete|import)|Set-ItemProperty|Remove-ItemProperty)\b/i, reason: 'Windows Registry o‘zgartirish' },
   { pattern: /\b(Invoke-Expression|iex)\b/i, reason: 'Dinamik kod bajarish (Invoke-Expression)' },
@@ -43,7 +40,56 @@ export interface HighRiskCheck {
 }
 
 /** Shell buyrug'i ma'lum xavfli naqshlarga mos keladimi. */
+/** Keng nishon: ildiz, uy papkasi, wildcard, yuqori papka, disk ildizi, muhit o'zgaruvchisi. */
+function isBroadTarget(t: string): boolean {
+  const x = t.replace(/^['"]|['"]$/g, '');
+  return (
+    x.includes('*') ||
+    x.includes('?') ||
+    /^(\/|~\/?|\.\.?\/?|\$\w+|\$\{\w+\}|%\w+%|[A-Za-z]:[\\/]?)$/.test(x) ||
+    /^\.\.([\\/]|$)/.test(x) ||
+    /^\/(bin|boot|dev|etc|lib|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library)\b/.test(x) ||
+    /^[A-Za-z]:[\\/](Windows|Program Files|Users)\b/i.test(x)
+  );
+}
+
+/**
+ * O'chirish buyruqlarini aniqroq baholaydi: rekursiv o'chirish yoki keng nishon — xavfli;
+ * aniq fayl(lar)ni o'chirish (masalan `rm -f /tmp/r.json`) — xavfli emas.
+ */
+function deletionRisk(command: string): HighRiskCheck {
+  const segments = command.split(/\s*(?:&&|\|\||;|\||\r?\n)\s*/);
+  for (const seg of segments) {
+    const words = seg.trim().split(/\s+/).filter(Boolean);
+    while (words[0] === 'sudo' || words[0] === 'command' || words[0] === 'xargs') words.shift();
+    const cmd = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+    const args = words.slice(1);
+    const flags = args.filter((a) => a.startsWith('-') || /^\/[a-z]$/i.test(a));
+    const targets = args.filter((a) => !flags.includes(a));
+    const broad = targets.some(isBroadTarget);
+    if (cmd === 'rm') {
+      const recursive = flags.some((f) => /^-[a-z]*r/i.test(f) || f === '--recursive');
+      if (recursive) return { highRisk: true, reason: 'Rekursiv o‘chirish (rm -r)' };
+      if (broad || targets.length === 0) return { highRisk: true, reason: 'Keng doiradagi o‘chirish (rm)' };
+    } else if (cmd === 'remove-item' || cmd === 'ri') {
+      if (flags.some((f) => /^-r(ecurse)?$/i.test(f))) return { highRisk: true, reason: 'Rekursiv o‘chirish (Remove-Item -Recurse)' };
+      if (broad) return { highRisk: true, reason: 'Keng doiradagi o‘chirish (Remove-Item)' };
+    } else if (cmd === 'rmdir' || cmd === 'rd') {
+      if (flags.some((f) => /^\/s$/i.test(f) || /^-[a-z]*r/i.test(f)) || broad) {
+        return { highRisk: true, reason: 'Papkani ichi bilan o‘chirish (rmdir /s)' };
+      }
+    } else if (cmd === 'del' || cmd === 'erase') {
+      if (flags.some((f) => /^\/s$/i.test(f)) || broad) return { highRisk: true, reason: 'Keng doiradagi o‘chirish (del)' };
+    } else if (cmd === 'find' && args.includes('-delete')) {
+      return { highRisk: true, reason: 'find -delete bilan ommaviy o‘chirish' };
+    }
+  }
+  return { highRisk: false };
+}
+
 export function inspectCommandRisk(command: string): HighRiskCheck {
+  const del = deletionRisk(command);
+  if (del.highRisk) return del;
   for (const { pattern, reason } of HIGH_RISK_COMMAND_PATTERNS) {
     if (pattern.test(command)) return { highRisk: true, reason };
   }

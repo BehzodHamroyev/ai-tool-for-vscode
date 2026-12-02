@@ -2,7 +2,7 @@
   "name": "hb-ai",
   "displayName": "HB AI",
   "description": "HB AI — VS Code ichidagi coding agent (Claude Agent SDK asosida)",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "behzod",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
@@ -57,6 +57,12 @@
         "title": "Boshqa amallar…",
         "category": "HB AI",
         "icon": "$(ellipsis)"
+      },
+      {
+        "command": "hbAi.schedules",
+        "title": "Rejalashtirilgan vazifalar",
+        "category": "HB AI",
+        "icon": "$(clock)"
       },
       {
         "command": "hbAi.setApiKey",
@@ -305,6 +311,11 @@
           "command": "hbAi.permissions",
           "when": "view == hbAi.chatView",
           "group": "0_main@1"
+        },
+        {
+          "command": "hbAi.schedules",
+          "when": "view == hbAi.chatView",
+          "group": "0_main@2"
         },
         {
           "command": "hbAi.checkUpdates",
